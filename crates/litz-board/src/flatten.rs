@@ -12,7 +12,7 @@
 //! ground).
 
 use litz_catalog::{
-    BoardInfo, BoardPinTarget, BusDecl, FixedNet, PartManifest, Registry, Simulation, SpiceDecl,
+    BoardInfo, BoardPinTarget, BusDecl, FixedNet, PartManifest, Registry, Simulation,
 };
 use litz_diagram::{AttrValue, Circuit, Diagnostic, PartInstance, PinKind, PinRef, Severity};
 use std::collections::{BTreeMap, BTreeSet};
