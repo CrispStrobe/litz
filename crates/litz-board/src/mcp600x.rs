@@ -91,7 +91,7 @@ impl Part for Mcp600x {
 pub(crate) fn channels(part: &FlatPart) -> Option<Vec<Channel>> {
     let count = match &part.engine {
         crate::flatten::Engine::Builtin(engine) => count(engine)?,
-        crate::flatten::Engine::Wasm(_) => return None,
+        crate::flatten::Engine::Wasm(_) | crate::flatten::Engine::Spice => return None,
     };
     package_channels(PartChannels::new(part), count)
 }
@@ -170,6 +170,7 @@ mod tests {
             attrs: Default::default(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         }
     }
 

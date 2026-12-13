@@ -5,8 +5,13 @@
 [![docs.rs](https://docs.rs/litz/badge.svg)](https://docs.rs/litz)
 [![npm](https://img.shields.io/npm/v/@litz-sim/litz.svg)](https://www.npmjs.com/package/@litz-sim/litz)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](#license)
+[![Try Online](https://img.shields.io/badge/Editor-editor.litzsim.top-10b981.svg)](https://editor.litzsim.top)
 
 Litz is an open-source electronics and firmware simulator. A `diagram.json` file describes the parts and wiring, a manifest names the firmware image, and Litz boots that image on an emulated microcontroller, resolves pins, buses and analog nets against the parts on the board, and advances only when asked. Tests assert on serial output, part state and recorded waveforms. The core is Rust, runs natively and compiles to WebAssembly, loads parts from TOML manifests, and solves analog nets with an MNA solver rather than lookup tables.
+
+Try it directly in the browser without installation: **[editor.litzsim.top](https://editor.litzsim.top)**
+
+[![Litz Breadboard Editor](docs/_assets/editor-demo.gif)](https://editor.litzsim.top)
 
 ## Feature list
 

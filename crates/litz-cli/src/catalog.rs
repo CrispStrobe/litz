@@ -365,6 +365,9 @@ fn referenced_files(manifest: &PartManifest) -> Vec<String> {
     if let Simulation::Wasm { module, .. } = &manifest.simulation {
         files.push(module.clone());
     }
+    if let Some(spice) = &manifest.spice {
+        files.push(spice.library.clone());
+    }
     if let Some(board) = &manifest.board {
         if let Some(simulator) = &board.simulator {
             files.push(simulator.module.clone());
@@ -382,6 +385,9 @@ fn referenced_modules(manifest: &PartManifest) -> Vec<String> {
     let mut modules = Vec::new();
     if let Simulation::Wasm { module, .. } = &manifest.simulation {
         modules.push(module.clone());
+    }
+    if let Some(spice) = &manifest.spice {
+        modules.push(spice.library.clone());
     }
     if let Some(simulator) = manifest
         .board
@@ -452,6 +458,12 @@ fn scaffold(id: &str, name: &str) -> String {
 #   [simulation]
 #   backend = "wasm"
 #   module = "part.wasm"
+#
+# or a SPICE subcircuit:
+#
+#   [simulation]
+#   backend = "spice"
+#   library = "part.lib"
 
 [part]
 id = "{id}"
@@ -1353,5 +1365,59 @@ module = "{module}"
         std::fs::create_dir_all(scratch.path().join("parts")).unwrap();
         let error = remove(scratch.path(), "parts", "vendor-nothing").unwrap_err();
         assert!(error.contains("not installed"), "{error}");
+    }
+
+    fn spice_part_text(id: &str, library: &str) -> String {
+        format!(
+            r#"
+[part]
+id = "{id}"
+name = "SPICE Part"
+version = "1.0.0"
+[pins.IN]
+kind = "passive"
+[pins.OUT]
+kind = "passive"
+[simulation]
+backend = "spice"
+library = "{library}"
+subcircuit = "BUF"
+"#
+        )
+    }
+
+    #[test]
+    fn add_and_remove_handle_a_spice_part_library() {
+        let scratch = TempDir::new("spice-bundle");
+        let bundle = scratch.path().join("bundle");
+        let project = scratch.path().join("project");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("part.toml"), spice_part_text("vendor-spice", "buf.lib")).unwrap();
+        std::fs::write(bundle.join("buf.lib"), ".subckt BUF 1 2\nR1 1 2 100\n.ends\n").unwrap();
+
+        let installed = add(&bundle, &project, "parts").expect("the spice bundle installs");
+        assert_eq!(installed.id, "vendor-spice");
+        assert!(project.join("parts/buf.lib").is_file());
+
+        let removed = remove(&project, "parts", "vendor-spice").expect("remove");
+        assert_eq!(removed, project.join("parts/part.toml"));
+        assert!(!project.join("parts/buf.lib").exists());
+    }
+
+    #[test]
+    fn remove_keeps_a_spice_library_another_manifest_uses() {
+        let scratch = TempDir::new("spice-shared");
+        let project = scratch.path().join("project");
+        let parts = project.join("parts");
+        std::fs::create_dir_all(&parts).unwrap();
+        std::fs::write(parts.join("a.toml"), spice_part_text("vendor-sa", "shared.lib")).unwrap();
+        std::fs::write(parts.join("b.toml"), spice_part_text("vendor-sb", "shared.lib")).unwrap();
+        std::fs::write(parts.join("shared.lib"), ".subckt BUF 1 2\nR1 1 2 100\n.ends\n").unwrap();
+
+        remove(&project, "parts", "vendor-sa").expect("remove a");
+        assert!(parts.join("shared.lib").is_file(), "b still uses it");
+
+        remove(&project, "parts", "vendor-sb").expect("remove b");
+        assert!(!parts.join("shared.lib").exists());
     }
 }

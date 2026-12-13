@@ -19,7 +19,7 @@ use crate::{amps, devices, parts};
 use litz_core::{Drive, Level, Part, PartState, PinId, Strength, TICKS_PER_SEC, Tick};
 use litz_diagram::PinKind;
 use litz_radio::{RadioHub, RadioHubHandle};
-use litz_spice::{AcSweep, Solution, VendorModel, VendorRegistry};
+use litz_spice::{AcSweep, ModelLibrary, Solution, VendorModel, VendorRegistry};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
@@ -290,6 +290,93 @@ impl Board {
         let analog_config = AnalogConfig::default();
         let mut audio = crate::audio::AudioGraph::build(&flat, &parts, &analog_config);
         audio.start();
+        let mut vendor_models = VendorRegistry::new();
+        for part in &flat.parts {
+            let Some(spice) = &part.spice else {
+                continue;
+            };
+            let text = match &spice.text {
+                Some(text) => text.clone(),
+                None => {
+                    let dir = spice.dir.as_deref().ok_or_else(|| {
+                        BuildError::Message(format!(
+                            "part {:?} has no SPICE library text or manifest directory for {:?}",
+                            part.id, spice.library
+                        ))
+                    })?;
+                    let path = dir.join(&spice.library);
+                    std::fs::read_to_string(&path).map_err(|error| {
+                        BuildError::Message(format!(
+                            "part {:?} SPICE library {}: {error}",
+                            part.id,
+                            path.display()
+                        ))
+                    })?
+                }
+            };
+            let library = ModelLibrary::from_text(&spice.library, &text).map_err(|error| {
+                BuildError::Message(format!("part {:?} SPICE library: {error}", part.id))
+            })?;
+            let subckt_name = match &spice.subcircuit {
+                Some(name) => name.clone(),
+                None => match library.subcircuits.as_slice() {
+                    [only] => only.name.clone(),
+                    [] => {
+                        return Err(BuildError::Message(format!(
+                            "part {:?} SPICE library {:?} defines no .subckt",
+                            part.id, spice.library
+                        )));
+                    }
+                    many => {
+                        return Err(BuildError::Message(format!(
+                            "part {:?} SPICE library {:?} defines {} subcircuits; specify `subcircuit` in [simulation]",
+                            part.id,
+                            spice.library,
+                            many.len()
+                        )));
+                    }
+                },
+            };
+            let subckt = library
+                .subcircuits
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(&subckt_name))
+                .ok_or_else(|| {
+                    BuildError::Message(format!(
+                        "part {:?} SPICE library {:?} has no subcircuit {subckt_name:?}",
+                        part.id, spice.library
+                    ))
+                })?;
+            let model = if spice.mapping.is_empty() {
+                VendorModel::identity(&part.id, library, &subckt_name)
+            } else {
+                let mut pairs = Vec::with_capacity(subckt.pins.len());
+                for model_pin in &subckt.pins {
+                    let part_pin = spice
+                        .mapping
+                        .get(model_pin)
+                        .or_else(|| {
+                            spice
+                                .mapping
+                                .iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(model_pin))
+                                .map(|(_, v)| v)
+                        })
+                        .ok_or_else(|| {
+                            BuildError::Message(format!(
+                                "part {:?} [simulation.mapping] is missing subcircuit pin {model_pin:?}",
+                                part.id
+                            ))
+                        })?;
+                    pairs.push((model_pin.clone(), part_pin.clone()));
+                }
+                VendorModel::new(&part.id, library, &subckt_name, &pairs)
+            }
+            .map_err(|error| {
+                BuildError::Message(format!("part {:?} SPICE binding: {error}", part.id))
+            })?;
+            vendor_models.insert(model);
+        }
         let mut board = Self {
             net_level: vec![Level::HighZ; flat.nets.len()],
             powered: power_switch.clone(),
@@ -326,7 +413,7 @@ impl Board {
             now: 0,
             analog: false,
             analog_config,
-            vendor_models: VendorRegistry::new(),
+            vendor_models,
             analog_cache: RefCell::new(None),
             analog_transient: None,
             bus_rates: BusRates::default(),
@@ -2306,7 +2393,7 @@ impl Board {
         })?;
         match &part.engine {
             Engine::Builtin(engine) => Some(engine.as_str()),
-            Engine::Wasm(_) => None,
+            Engine::Wasm(_) | Engine::Spice => None,
         }
     }
 

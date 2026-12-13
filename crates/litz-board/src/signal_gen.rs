@@ -536,6 +536,7 @@ mod tests {
             attrs,
             buses: vec![],
             device: None,
+            spice: None,
         };
         let built = SignalGenerator::build(&part).unwrap();
         assert_eq!(built.next_event(), Some(50_000));

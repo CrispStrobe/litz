@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RedElectricity/litz",
+  "title": "Litz Electronics & Firmware Simulator",
+  "description": "Create circuit diagrams, generate code, and run local MCU + MNA firmware simulations via MCP.",
+  "repository": {
+    "url": "https://github.com/Litz-Sim/litz",
+    "source": "github"
+  },
+  "websiteUrl": "https://editor.litzsim.top",
+  "version": "0.16.10"
+}

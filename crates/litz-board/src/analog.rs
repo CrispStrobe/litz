@@ -946,6 +946,22 @@ pub(crate) fn build(
         ) {
             model.union(&mut sets, transient);
             models.push(model);
+        } else if part.spice.is_some() {
+            let part_idx = index as u16;
+            let mut first: Option<usize> = None;
+            for pin in 0..part.pins.len() as u16 {
+                if let Some(&net) = flat
+                    .endpoint_net
+                    .get(&Endpoint::Part { part: part_idx, pin })
+                {
+                    let net = net as usize;
+                    if let Some(root) = first {
+                        sets.union(root, net);
+                    } else {
+                        first = Some(net);
+                    }
+                }
+            }
         }
     }
 

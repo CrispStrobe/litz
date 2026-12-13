@@ -38,6 +38,7 @@ pub(crate) fn build_with_controls(
     let engine = match &part.engine {
         Engine::Builtin(engine) => engine.as_str(),
         Engine::Wasm(module) => return build_wasm(part, module),
+        Engine::Spice => return Ok(Box::new(BusShell)),
     };
     match engine {
         "led" => {
@@ -505,6 +506,7 @@ mod tests {
             attrs: Default::default(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         };
         let radios = litz_radio::RadioHub::shared();
         let mut button = build(&part, &radios).unwrap();

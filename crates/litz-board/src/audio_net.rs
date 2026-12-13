@@ -763,7 +763,7 @@ fn is_network_part(part: &FlatPart) -> bool {
                     | "op-amp"
             ) || mcp600x::is_engine(engine)
         }
-        Engine::Wasm(_) => false,
+        Engine::Wasm(_) | Engine::Spice => false,
     }
 }
 

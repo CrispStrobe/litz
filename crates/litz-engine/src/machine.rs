@@ -85,6 +85,7 @@ pub struct BootOptions {
 pub struct ManifestText {
     pub toml: String,
     pub schematic: Option<String>,
+    pub spice: Option<String>,
 }
 
 impl Default for BootOptions {
@@ -350,6 +351,9 @@ pub fn boot(diagram: &str, images: Images<'_>, options: &BootOptions) -> Result<
         if let Some(schematic) = &manifest.schematic {
             registry.set_schematic(&id, schematic.as_str());
         }
+        if let Some(spice) = &manifest.spice {
+            registry.set_spice_library(&id, spice.as_str());
+        }
     }
     let circuit = Circuit::from_json(diagram).map_err(|e| e.to_string())?;
     let info = find_board(&circuit, &registry)?;
@@ -589,6 +593,9 @@ pub fn boot_fleet(
             .map_err(|error| format!("catalog manifest: {error}"))?;
         if let Some(schematic) = &manifest.schematic {
             registry.set_schematic(&id, schematic.as_str());
+        }
+        if let Some(spice) = &manifest.spice {
+            registry.set_spice_library(&id, spice.as_str());
         }
     }
     let circuit = Circuit::from_json(diagram).map_err(|e| e.to_string())?;

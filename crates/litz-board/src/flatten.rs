@@ -12,7 +12,7 @@
 //! ground).
 
 use litz_catalog::{
-    BoardInfo, BoardPinTarget, BusDecl, FixedNet, PartManifest, Registry, Simulation,
+    BoardInfo, BoardPinTarget, BusDecl, FixedNet, PartManifest, Registry, Simulation, SpiceDecl,
 };
 use litz_diagram::{AttrValue, Circuit, Diagnostic, PartInstance, PinKind, PinRef, Severity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,6 +149,29 @@ impl Rail {
 pub enum Engine {
     Builtin(String),
     Wasm(WasmModule),
+    Spice,
+}
+
+/// A SPICE subcircuit library attached to a part manifest.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FlatSpice {
+    pub library: String,
+    pub subcircuit: Option<String>,
+    pub mapping: BTreeMap<String, String>,
+    pub dir: Option<PathBuf>,
+    pub text: Option<String>,
+}
+
+impl fmt::Debug for FlatSpice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FlatSpice")
+            .field("library", &self.library)
+            .field("subcircuit", &self.subcircuit)
+            .field("mapping", &self.mapping)
+            .field("dir", &self.dir)
+            .field("text", &self.text.is_some())
+            .finish()
+    }
 }
 
 /// Where a wasm part's module is, as far as the runtime needs to know.
@@ -201,6 +224,8 @@ pub struct FlatPart {
     /// Where this part ended up on a bus, once the diagram's wires are known.
     /// `None` for an ordinary pin-level part.
     pub device: Option<Device>,
+    /// Optional SPICE subcircuit declaration for the fidelity solver.
+    pub spice: Option<FlatSpice>,
 }
 
 /// A resolved bus attachment for one part.
@@ -413,6 +438,20 @@ impl FlatBoard {
             .edges
             .push((Endpoint::Rail(Rail::Gnd), Endpoint::Rail(Rail::Gnd)));
 
+        // A SPICE-backed part's subcircuit pins all need a net (even when a pin
+        // like an output is left unwired in the diagram to be probed directly).
+        for (part_idx, part) in builder.parts.iter().enumerate() {
+            if part.spice.is_some() {
+                for pin_idx in 0..part.pins.len() as u16 {
+                    let ep = Endpoint::Part {
+                        part: part_idx as u16,
+                        pin: pin_idx,
+                    };
+                    builder.edges.push((ep, ep));
+                }
+            }
+        }
+
         let board_power: Vec<bool> = board_instances
             .iter()
             .map(|instance| match instance.attrs.get("power") {
@@ -526,18 +565,27 @@ impl<'a> Builder<'a> {
         manifest: &PartManifest,
         given: &BTreeMap<String, serde_json::Value>,
     ) -> Result<u16, BuildError> {
+        let dir = manifest
+            .source
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
         let engine = match &manifest.simulation {
             Simulation::Builtin { engine } => Engine::Builtin(engine.clone()),
             Simulation::Wasm { module, .. } => Engine::Wasm(WasmModule {
                 module: module.clone(),
-                dir: manifest
-                    .source
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(Path::to_path_buf),
+                dir: dir.clone(),
                 builtin: self.registry.builtin_part_module(&manifest.id),
             }),
+            Simulation::Spice => Engine::Spice,
         };
+        let spice = manifest.spice.as_ref().map(|decl| FlatSpice {
+            library: decl.library.clone(),
+            subcircuit: decl.subcircuit.clone(),
+            mapping: decl.mapping.clone(),
+            dir,
+            text: self.registry.spice_library(&manifest.id).map(str::to_string),
+        });
         let pins: Vec<String> = manifest.pins.iter().map(|p| p.name.clone()).collect();
         let pin_kinds: Vec<PinKind> = manifest.pins.iter().map(|p| p.kind).collect();
         let index: BTreeMap<String, u16> = pins
@@ -556,6 +604,7 @@ impl<'a> Builder<'a> {
             attrs: attributes(manifest, given),
             buses: manifest.buses.clone(),
             device: None,
+            spice,
         });
         Ok(idx)
     }

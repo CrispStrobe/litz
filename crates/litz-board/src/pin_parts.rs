@@ -2646,6 +2646,7 @@ mod tests {
             attrs: Default::default(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         };
         let diode = part(&["A", "C"]);
         let battery = part(&["+", "-"]);
@@ -2678,6 +2679,7 @@ mod tests {
                 .collect(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         };
         // The shell parses the attribute and holds it high impedance; reading
         // the parsed value is covered by the catalog integration test through

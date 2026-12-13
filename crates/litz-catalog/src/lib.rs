@@ -22,6 +22,21 @@ pub enum Simulation {
     Builtin { engine: String },
     /// A WebAssembly module implementing the part ABI.
     Wasm { module: String, abi: String },
+    /// A SPICE subcircuit library declared in `[spice]` or `[simulation]`.
+    Spice,
+}
+
+/// Declarative SPICE subcircuit binding for a part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpiceDecl {
+    /// Relative path to the SPICE library file (`.lib`, `.cir`, `.mod`, `.sub`).
+    pub library: String,
+    /// Subcircuit name inside `library`. Optional when the library defines one
+    /// subcircuit or one matching the part id / library stem.
+    pub subcircuit: Option<String>,
+    /// Optional pin mapping from SPICE subcircuit pin name to catalog part pin name.
+    /// Empty means 1:1 identity mapping.
+    pub mapping: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +128,8 @@ pub struct PartManifest {
     pub pins: Vec<PinDef>,
     pub attrs: Vec<AttrDef>,
     pub simulation: Simulation,
+    /// Optional SPICE subcircuit declaration (`[spice]` or inline in `[simulation]`).
+    pub spice: Option<SpiceDecl>,
     /// The bus this part is a device on, if any. A part is on at most one bus.
     pub buses: Vec<BusDecl>,
     pub board: Option<BoardInfo>,
@@ -150,6 +167,9 @@ pub struct Registry {
     /// directory to resolve `schematic` against. A browser session uses this:
     /// the board arrives as manifest text plus the onboard JSON.
     schematics: BTreeMap<String, String>,
+    /// SPICE library texts the host supplied for parts whose manifest has no
+    /// directory to resolve `spice.library` against (e.g. browser/WASM runs).
+    spice_libraries: BTreeMap<String, String>,
 }
 
 impl Registry {
@@ -1157,6 +1177,17 @@ impl Registry {
         self.schematics.insert(board_id.to_string(), text.into());
     }
 
+    /// Supply the SPICE library text for a part when the host has no directory
+    /// to resolve `spice.library` against.
+    pub fn set_spice_library(&mut self, part_id: &str, text: impl Into<String>) {
+        self.spice_libraries.insert(part_id.to_string(), text.into());
+    }
+
+    /// Return the host-supplied SPICE library text for `part_id`, if any.
+    pub fn spice_library(&self, part_id: &str) -> Option<&str> {
+        self.spice_libraries.get(part_id).map(String::as_str)
+    }
+
     /// The internal schematic that ships with a builtin board, or the one the
     /// host supplied for that id.
     pub fn builtin_schematic(&self, board_id: &str) -> Option<&str> {
@@ -1274,6 +1305,8 @@ struct PartFile {
     #[serde(default)]
     buses: BTreeMap<String, BusSpec>,
     simulation: SimulationSpec,
+    #[serde(default)]
+    spice: Option<SpiceSpec>,
 }
 
 /// The one field a bus section carries, checked against its kind below.
@@ -1329,6 +1362,21 @@ struct SimulationSpec {
     module: Option<String>,
     #[serde(default)]
     abi: Option<String>,
+    #[serde(default)]
+    library: Option<String>,
+    #[serde(default)]
+    subcircuit: Option<String>,
+    #[serde(default)]
+    mapping: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SpiceSpec {
+    library: String,
+    #[serde(default)]
+    subcircuit: Option<String>,
+    #[serde(default)]
+    mapping: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -1336,6 +1384,7 @@ struct SimulationSpec {
 enum Backend {
     Builtin,
     Wasm,
+    Spice,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1457,6 +1506,29 @@ impl PartFile {
             attrs.push(attr);
         }
 
+        let spice = match (self.spice, self.simulation.library) {
+            (Some(spec), None) => Some(SpiceDecl {
+                library: spec.library,
+                subcircuit: spec.subcircuit,
+                mapping: spec.mapping,
+            }),
+            (None, Some(library)) => Some(SpiceDecl {
+                library,
+                subcircuit: self.simulation.subcircuit,
+                mapping: self.simulation.mapping,
+            }),
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "part-spice: part {:?} sets both `[spice]` and `simulation.library`; use one",
+                    self.part.id
+                ));
+            }
+            (None, None) => None,
+        };
+        if let Some(decl) = &spice {
+            check_spice_library(&self.part.id, decl, &pins)?;
+        }
+
         let simulation = match self.simulation.backend {
             Backend::Builtin => Simulation::Builtin {
                 engine: self.simulation.engine.ok_or_else(|| {
@@ -1471,6 +1543,15 @@ impl PartFile {
                 check_wasm_module(&self.part.id, &module, &abi)?;
                 Simulation::Wasm { module, abi }
             }
+            Backend::Spice => {
+                if spice.is_none() {
+                    return Err(format!(
+                        "part-spice: part {:?}: spice backend needs `[spice] library = ...` or `simulation.library`",
+                        self.part.id
+                    ));
+                }
+                Simulation::Spice
+            }
         };
 
         let buses = parse_buses(&self.part.id, self.buses)?;
@@ -1484,6 +1565,7 @@ impl PartFile {
             pins,
             attrs,
             simulation,
+            spice,
             buses,
             board: None,
             source: None,
@@ -1580,6 +1662,7 @@ impl BoardFile {
             simulation: Simulation::Builtin {
                 engine: "board".into(),
             },
+            spice: None,
             buses: Vec::new(),
             source: None,
             board: Some(BoardInfo {
@@ -1702,6 +1785,47 @@ fn check_wasm_module(part: &str, module: &str, abi: &str) -> Result<(), String> 
             "part-module: part {part:?}: module {module:?} must be relative to the \
              manifest and stay inside its directory"
         ));
+    }
+    Ok(())
+}
+
+fn check_spice_library(part: &str, spice: &SpiceDecl, pins: &[PinDef]) -> Result<(), String> {
+    if spice.library.trim().is_empty() {
+        return Err(format!(
+            "part-spice: part {part:?}: spice library path is empty"
+        ));
+    }
+    let path = std::path::Path::new(&spice.library);
+    if path.is_absolute()
+        || spice
+            .library
+            .split(['/', '\\'])
+            .any(|segment| segment == "..")
+    {
+        return Err(format!(
+            "part-spice: part {part:?}: library {:?} must be relative to the \
+             manifest and stay inside its directory",
+            spice.library
+        ));
+    }
+    if let Some(subckt) = &spice.subcircuit
+        && subckt.trim().is_empty()
+    {
+        return Err(format!(
+            "part-spice: part {part:?}: spice subcircuit name is empty"
+        ));
+    }
+    for (model_pin, part_pin) in &spice.mapping {
+        if model_pin.trim().is_empty() || part_pin.trim().is_empty() {
+            return Err(format!(
+                "part-spice: part {part:?}: spice pin mapping contains an empty pin name"
+            ));
+        }
+        if !pins.iter().any(|pin| pin.name == *part_pin) {
+            return Err(format!(
+                "part-spice: part {part:?}: spice mapping targets unknown pin {part_pin:?}"
+            ));
+        }
     }
     Ok(())
 }
@@ -2241,5 +2365,114 @@ engine = "x"
             other => panic!("expected a wasm backend, got {other:?}"),
         }
         assert!(registry.builtin_part_module("litz-74hc595").is_some());
+    }
+
+    #[test]
+    fn spice_part_parses_with_spice_section_and_inline_simulation() {
+        let mut registry = Registry::new();
+        let id1 = registry
+            .insert_text(
+                r#"
+[part]
+id = "custom-tl072"
+name = "TL072"
+version = "1.0.0"
+[pins.IN_P]
+kind = "analog-in"
+[pins.IN_N]
+kind = "analog-in"
+[pins.OUT]
+kind = "analog-out"
+[simulation]
+backend = "spice"
+[spice]
+library = "models/tl072.lib"
+subcircuit = "TL072"
+[spice.mapping]
+INP = "IN_P"
+INN = "IN_N"
+OUT = "OUT"
+"#,
+            )
+            .unwrap();
+        let m1 = registry.get(&id1).unwrap();
+        assert_eq!(m1.simulation, Simulation::Spice);
+        let spice1 = m1.spice.as_ref().unwrap();
+        assert_eq!(spice1.library, "models/tl072.lib");
+        assert_eq!(spice1.subcircuit.as_deref(), Some("TL072"));
+        assert_eq!(spice1.mapping.get("INP").map(String::as_str), Some("IN_P"));
+
+        let id2 = registry
+            .insert_text(
+                r#"
+[part]
+id = "custom-inline"
+name = "Inline"
+version = "1.0.0"
+[pins.A]
+kind = "passive"
+[pins.B]
+kind = "passive"
+[simulation]
+backend = "spice"
+library = "inline.sub"
+"#,
+            )
+            .unwrap();
+        let m2 = registry.get(&id2).unwrap();
+        assert_eq!(m2.simulation, Simulation::Spice);
+        assert_eq!(m2.spice.as_ref().unwrap().library, "inline.sub");
+
+        registry.set_spice_library(&id2, ".subckt inline A B\nR1 A B 1k\n.ends");
+        assert!(registry.spice_library(&id2).is_some());
+    }
+
+    #[test]
+    fn spice_part_rejects_missing_library_escape_and_unknown_pin() {
+        let missing = r#"
+[part]
+id = "bad-missing"
+name = "Bad"
+version = "1.0.0"
+[pins.A]
+kind = "passive"
+[simulation]
+backend = "spice"
+"#;
+        assert!(Registry::new().insert_text(missing).unwrap_err().contains("part-spice"));
+
+        for lib in ["../escape.lib", "/abs/model.lib", "a/../../b.cir"] {
+            let escape = format!(
+                r#"
+[part]
+id = "bad-path"
+name = "Bad"
+version = "1.0.0"
+[pins.A]
+kind = "passive"
+[simulation]
+backend = "spice"
+[spice]
+library = "{lib}"
+"#
+            );
+            assert!(Registry::new().insert_text(&escape).unwrap_err().contains("part-spice"));
+        }
+
+        let bad_pin = r#"
+[part]
+id = "bad-pin"
+name = "Bad"
+version = "1.0.0"
+[pins.A]
+kind = "passive"
+[simulation]
+backend = "spice"
+[spice]
+library = "ok.lib"
+[spice.mapping]
+P1 = "NONEXISTENT"
+"#;
+        assert!(Registry::new().insert_text(bad_pin).unwrap_err().contains("unknown pin"));
     }
 }

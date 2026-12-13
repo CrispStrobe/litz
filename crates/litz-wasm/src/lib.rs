@@ -214,6 +214,8 @@ pub mod abi {
             toml: String,
             #[serde(default)]
             schematic: Option<String>,
+            #[serde(default)]
+            spice: Option<String>,
         },
     }
 
@@ -404,10 +406,17 @@ pub mod abi {
                     ManifestSpec::Text(toml) => litz_engine::machine::ManifestText {
                         toml,
                         schematic: None,
+                        spice: None,
                     },
-                    ManifestSpec::Bundle { toml, schematic } => {
-                        litz_engine::machine::ManifestText { toml, schematic }
-                    }
+                    ManifestSpec::Bundle {
+                        toml,
+                        schematic,
+                        spice,
+                    } => litz_engine::machine::ManifestText {
+                        toml,
+                        schematic,
+                        spice,
+                    },
                 })
                 .collect(),
         };

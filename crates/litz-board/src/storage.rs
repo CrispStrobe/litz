@@ -638,6 +638,7 @@ mod tests {
                 .collect(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         }
     }
 

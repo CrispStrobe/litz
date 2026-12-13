@@ -330,6 +330,7 @@ fn synth_part(
             .collect(),
         buses: Vec::new(),
         device: None,
+        spice: None,
     }
 }
 
@@ -1638,4 +1639,56 @@ fn a_large_board_folds_a_current_limited_supply() {
         .current("load")
         .expect("the load current is readable");
     assert!((load - 0.01).abs() < 1e-4, "the load carried {load} A");
+}
+
+#[test]
+fn a_spice_part_manifest_binds_its_vendor_model_automatically() {
+    let mut registry = Registry::builtin();
+    let part_toml = r#"
+[part]
+id = "vendor-divider"
+name = "Vendor Divider"
+version = "1.0.0"
+
+[pins.IN]
+kind = "passive"
+[pins.OUT]
+kind = "passive"
+[pins.GND]
+kind = "ground"
+
+[simulation]
+backend = "spice"
+library = "divider.lib"
+subcircuit = "DIV2"
+
+[simulation.mapping]
+in = "IN"
+out = "OUT"
+gnd = "GND"
+"#;
+    let id = registry.insert_text(part_toml).expect("valid spice part");
+    registry.set_spice_library(
+        &id,
+        ".subckt DIV2 in out gnd\nR1 in out 1000\nR2 out gnd 1000\n.ends DIV2\n",
+    );
+
+    let json = [
+        r#"{"version":1,"parts":["#, 
+        BOARD,
+        r#",{"id":"div1","type":"vendor-divider","attrs":{}}],"connections":["#, 
+        r#"["esp:3V3","div1:IN","",[]],"#, 
+        r#"["div1:GND","esp:GND.1","",[]]"#, 
+        r#"]}"#, 
+    ]
+    .concat();
+    let circuit = Circuit::from_json(&json).unwrap();
+    let flat = FlatBoard::build(&circuit, &registry).unwrap();
+    let board = Board::new(flat).unwrap();
+
+    assert!(board.vendor_models().get("div1").is_some());
+    let out = board
+        .fidelity_node_voltage("div1", "OUT")
+        .expect("spice subcircuit solves");
+    assert!((out - 1.65).abs() < 1e-4, "divider midpoint was {out} V");
 }

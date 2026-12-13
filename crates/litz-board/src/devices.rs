@@ -103,6 +103,12 @@ pub(crate) fn build_with_controls(
                         }
                     },
                     Engine::Wasm(module) => wasm_i2c(part, module, address.into())?,
+                    Engine::Spice => {
+                        return Err(BuildError::Message(format!(
+                            "part {:?} uses the spice backend and cannot sit on i2c{controller}",
+                            part.id
+                        )));
+                    }
                 };
                 buses
                     .i2c_mut(board, controller)
@@ -142,6 +148,12 @@ pub(crate) fn build_with_controls(
                         }
                     },
                     Engine::Wasm(module) => wasm_spi(part, module)?,
+                    Engine::Spice => {
+                        return Err(BuildError::Message(format!(
+                            "part {:?} uses the spice backend and cannot sit on spi{controller}",
+                            part.id
+                        )));
+                    }
                 };
                 buses
                     .spi_mut(board, controller)
@@ -162,6 +174,12 @@ pub(crate) fn build_with_controls(
                         }
                     },
                     Engine::Wasm(module) => wasm_uart(part, module)?,
+                    Engine::Spice => {
+                        return Err(BuildError::Message(format!(
+                            "part {:?} uses the spice backend and cannot sit on uart{port}",
+                            part.id
+                        )));
+                    }
                 };
                 buses
                     .uart_mut(board, port)

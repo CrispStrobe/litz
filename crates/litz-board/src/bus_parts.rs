@@ -2117,6 +2117,7 @@ mod tests {
             attrs: Default::default(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         });
         assert_eq!((lcd.columns(), lcd.rows()), (20, 4));
     }
@@ -2251,6 +2252,7 @@ mod tests {
                 .collect(),
             buses: Vec::new(),
             device: None,
+            spice: None,
         }
     }
 
