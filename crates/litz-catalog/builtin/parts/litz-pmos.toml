@@ -1,0 +1,39 @@
+[part]
+id = "litz-pmos"
+name = "P-channel MOSFET"
+version = "1.0.0"
+description = "Enhancement-mode P-channel MOSFET"
+license = "MIT"
+
+[pins.G]
+kind = "passive"
+label = "gate"
+
+[pins.D]
+kind = "passive"
+label = "drain"
+
+[pins.S]
+kind = "passive"
+label = "source"
+
+[attrs.channel]
+type = "enum"
+values = ["n", "p"]
+default = "p"
+
+[attrs.vth]
+type = "float"
+default = 2.0
+
+[attrs.k]
+type = "float"
+default = 0.01
+
+[attrs.lambda]
+type = "float"
+default = 0.0
+
+[simulation]
+backend = "builtin"
+engine = "mosfet"

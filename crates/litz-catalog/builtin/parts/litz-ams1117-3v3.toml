@@ -1,0 +1,27 @@
+[part]
+id = "litz-ams1117-3v3"
+name = "AMS1117-3.3 LDO regulator"
+version = "1.0.0"
+description = "3.3V fixed low-dropout linear voltage regulator"
+license = "MIT"
+
+[pins.VI]
+kind = "power"
+label = "input"
+
+[pins.GND]
+kind = "ground"
+label = "ground"
+
+[pins.VO]
+kind = "power"
+label = "output"
+
+[attrs.variant]
+type = "enum"
+values = ["AMS1117-3.3", "7805", "7812", "7905", "LM317"]
+default = "AMS1117-3.3"
+
+[simulation]
+backend = "builtin"
+engine = "voltage-regulator"

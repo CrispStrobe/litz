@@ -336,6 +336,23 @@ pub(crate) fn assemble(
             } => {
                 stamp_mosfet(&mut a, &mut b, n, system, drain, gate, source, &model, x);
             }
+            Element::Pmos {
+                drain,
+                gate,
+                source,
+                model,
+            } => {
+                stamp_pmos(&mut a, &mut b, n, system, drain, gate, source, &model, x);
+            }
+            Element::Transformer {
+                p1,
+                p2,
+                s1,
+                s2,
+                ratio,
+            } => {
+                stamp_transformer(&mut a, n, system, index, p1, p2, s1, s2, ratio);
+            }
             Element::OpAmp {
                 plus,
                 minus,
@@ -531,6 +548,80 @@ fn stamp_mosfet(
         set_entry(a, n, row, id, -gds);
         set_entry(a, n, row, is, gm + gds);
         b[row] += cst;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stamp_pmos(
+    a: &mut [f64],
+    b: &mut [f64],
+    n: usize,
+    system: &System,
+    drain: Node,
+    gate: Node,
+    source: Node,
+    model: &MosfetModel,
+    x: &[f64],
+) {
+    let vsg = node_voltage(x, source) - node_voltage(x, gate);
+    let vsd = node_voltage(x, source) - node_voltage(x, drain);
+    let evaluated = device::mosfet(vsg, vsd, model);
+
+    let id = node_index(drain, system.node_unknowns);
+    let ig = node_index(gate, system.node_unknowns);
+    let is = node_index(source, system.node_unknowns);
+
+    let gm = evaluated.gm;
+    let gds = evaluated.gds;
+    let cst = evaluated.id - gm * evaluated.vgs - gds * evaluated.vds;
+
+    // Source: Isd leaves source = gm*(Vs - Vg) + gds*(Vs - Vd) + cst.
+    if let Some(row) = is {
+        set_entry(a, n, row, is, gm + gds);
+        set_entry(a, n, row, ig, -gm);
+        set_entry(a, n, row, id, -gds);
+        b[row] -= cst;
+    }
+    // Drain: -Isd.
+    if let Some(row) = id {
+        set_entry(a, n, row, is, -(gm + gds));
+        set_entry(a, n, row, ig, gm);
+        set_entry(a, n, row, id, gds);
+        b[row] += cst;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stamp_transformer(
+    a: &mut [f64],
+    n: usize,
+    system: &System,
+    index: usize,
+    p1: Node,
+    p2: Node,
+    s1: Node,
+    s2: Node,
+    ratio: f64,
+) {
+    let Some(branch) = system.branch_of[index] else {
+        return;
+    };
+    let row = system.branch_row(branch);
+    if let Some(p1) = node_index(p1, system.node_unknowns) {
+        a[p1 * n + row] += 1.0;
+        a[row * n + p1] += 1.0;
+    }
+    if let Some(p2) = node_index(p2, system.node_unknowns) {
+        a[p2 * n + row] -= 1.0;
+        a[row * n + p2] -= 1.0;
+    }
+    if let Some(s1) = node_index(s1, system.node_unknowns) {
+        a[s1 * n + row] -= ratio;
+        a[row * n + s1] -= ratio;
+    }
+    if let Some(s2) = node_index(s2, system.node_unknowns) {
+        a[s2 * n + row] += ratio;
+        a[row * n + s2] += ratio;
     }
 }
 
@@ -741,6 +832,16 @@ fn element_current(
             let vds = v(drain) - v(source);
             device::mosfet(vgs, vds, &model).id
         }
-        Element::OpAmp { .. } => branch(),
+        Element::Pmos {
+            drain,
+            gate,
+            source,
+            model,
+        } => {
+            let vsg = v(source) - v(gate);
+            let vsd = v(source) - v(drain);
+            device::mosfet(vsg, vsd, &model).id
+        }
+        Element::Transformer { .. } | Element::OpAmp { .. } => branch(),
     }
 }

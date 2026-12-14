@@ -637,6 +637,180 @@ impl Part for Cd4094 {
     }
 }
 
+// ------------------------------------------------------------------ 74HC74
+
+/// Dual D-type positive-edge-triggered flip-flop with async active-low
+/// preset (`PRE`) and clear (`CLR`).
+pub struct Hc74 {
+    d: [u16; 2],
+    clk: [u16; 2],
+    pre: [u16; 2],
+    clr: [u16; 2],
+    q: [u16; 2],
+    qn: [u16; 2],
+    d_level: [Level; 2],
+    clk_level: [Level; 2],
+    pre_level: [Level; 2],
+    clr_level: [Level; 2],
+    state: [bool; 2],
+}
+
+impl Hc74 {
+    pub fn build(part: &FlatPart) -> Result<Box<dyn Part>, BuildError> {
+        Ok(Box::new(Self {
+            d: [index(part, "1D")?, index(part, "2D")?],
+            clk: [index(part, "1CLK")?, index(part, "2CLK")?],
+            pre: [index(part, "1PRE")?, index(part, "2PRE")?],
+            clr: [index(part, "1CLR")?, index(part, "2CLR")?],
+            q: [index(part, "1Q")?, index(part, "2Q")?],
+            qn: [index(part, "1QN")?, index(part, "2QN")?],
+            d_level: [Level::HighZ; 2],
+            clk_level: [Level::HighZ; 2],
+            pre_level: [Level::High; 2],
+            clr_level: [Level::High; 2],
+            state: [false; 2],
+        }))
+    }
+
+    fn outputs(&self, ff: usize) -> (Level, Level) {
+        let pre_low = self.pre_level[ff] == Level::Low;
+        let clr_low = self.clr_level[ff] == Level::Low;
+        if pre_low && clr_low {
+            (Level::High, Level::High)
+        } else if pre_low {
+            (Level::High, Level::Low)
+        } else if clr_low {
+            (Level::Low, Level::High)
+        } else if self.state[ff] {
+            (Level::High, Level::Low)
+        } else {
+            (Level::Low, Level::High)
+        }
+    }
+}
+
+impl Part for Hc74 {
+    fn drive(&self, pin: PinId) -> Drive {
+        for ff in 0..2 {
+            let (q_lvl, qn_lvl) = self.outputs(ff);
+            if pin.0 == self.q[ff] {
+                return strong(q_lvl);
+            }
+            if pin.0 == self.qn[ff] {
+                return strong(qn_lvl);
+            }
+        }
+        Drive::HIGH_Z
+    }
+
+    fn set_pin(&mut self, pin: PinId, level: Level, _now: Tick) {
+        for ff in 0..2 {
+            if pin.0 == self.d[ff] {
+                self.d_level[ff] = level;
+            } else if pin.0 == self.pre[ff] {
+                self.pre_level[ff] = level;
+                if level == Level::Low && self.clr_level[ff] != Level::Low {
+                    self.state[ff] = true;
+                }
+            } else if pin.0 == self.clr[ff] {
+                self.clr_level[ff] = level;
+                if level == Level::Low && self.pre_level[ff] != Level::Low {
+                    self.state[ff] = false;
+                }
+            } else if pin.0 == self.clk[ff] {
+                let rising = level == Level::High && self.clk_level[ff] != Level::High;
+                self.clk_level[ff] = level;
+                if rising && self.pre_level[ff] != Level::Low && self.clr_level[ff] != Level::Low {
+                    self.state[ff] = self.d_level[ff] == Level::High;
+                }
+            }
+        }
+    }
+
+    fn state(&self) -> PartState {
+        PartState::None
+    }
+}
+
+// ------------------------------------------------------------------ 74HC245
+
+/// Octal bus transceiver with 3-state outputs.
+///
+/// Active-low `OE` enables the transceiver; `DIR` high drives `A -> B`,
+/// `DIR` low drives `B -> A`.
+pub struct Hc245 {
+    a: [u16; 8],
+    b: [u16; 8],
+    dir: u16,
+    oe: u16,
+    a_levels: [Level; 8],
+    b_levels: [Level; 8],
+    dir_level: Level,
+    oe_level: Level,
+}
+
+impl Hc245 {
+    pub fn build(part: &FlatPart) -> Result<Box<dyn Part>, BuildError> {
+        let mut a = [0u16; 8];
+        let mut b = [0u16; 8];
+        for i in 0..8 {
+            a[i] = index(part, &format!("A{i}"))?;
+            b[i] = index(part, &format!("B{i}"))?;
+        }
+        Ok(Box::new(Self {
+            a,
+            b,
+            dir: index(part, "DIR")?,
+            oe: index(part, "OE")?,
+            a_levels: [Level::HighZ; 8],
+            b_levels: [Level::HighZ; 8],
+            dir_level: Level::HighZ,
+            oe_level: Level::HighZ,
+        }))
+    }
+}
+
+impl Part for Hc245 {
+    fn drive(&self, pin: PinId) -> Drive {
+        if self.oe_level != Level::Low {
+            return Drive::HIGH_Z;
+        }
+        match self.dir_level {
+            Level::High => {
+                if let Some(bit) = self.b.iter().position(|&p| p == pin.0) {
+                    strong(self.a_levels[bit])
+                } else {
+                    Drive::HIGH_Z
+                }
+            }
+            Level::Low => {
+                if let Some(bit) = self.a.iter().position(|&p| p == pin.0) {
+                    strong(self.b_levels[bit])
+                } else {
+                    Drive::HIGH_Z
+                }
+            }
+            Level::HighZ => Drive::HIGH_Z,
+        }
+    }
+
+    fn set_pin(&mut self, pin: PinId, level: Level, _now: Tick) {
+        if pin.0 == self.dir {
+            self.dir_level = level;
+        } else if pin.0 == self.oe {
+            self.oe_level = level;
+        } else if let Some(bit) = self.a.iter().position(|&p| p == pin.0) {
+            self.a_levels[bit] = level;
+        } else if let Some(bit) = self.b.iter().position(|&p| p == pin.0) {
+            self.b_levels[bit] = level;
+        }
+    }
+
+    fn state(&self) -> PartState {
+        PartState::None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

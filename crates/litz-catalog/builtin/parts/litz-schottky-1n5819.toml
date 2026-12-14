@@ -1,0 +1,22 @@
+[part]
+id = "litz-schottky-1n5819"
+name = "1N5819 Schottky diode"
+version = "1.0.0"
+description = "1A 40V Schottky barrier rectifier diode"
+license = "MIT"
+
+[pins.A]
+kind = "passive"
+label = "anode"
+
+[pins.C]
+kind = "passive"
+label = "cathode"
+
+[attrs.vf]
+type = "float"
+default = 0.3
+
+[simulation]
+backend = "builtin"
+engine = "diode"

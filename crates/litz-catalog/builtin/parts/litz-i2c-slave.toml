@@ -1,0 +1,31 @@
+[part]
+id = "litz-i2c-slave"
+name = "Programmable I2C Slave"
+version = "1.0.0"
+description = "256-byte register-mapped programmable I2C target"
+license = "MIT"
+
+[pins.VCC]
+kind = "power"
+
+[pins.GND]
+kind = "ground"
+
+[pins.SDA]
+kind = "i2c-sda"
+label = "I2C data"
+
+[pins.SCL]
+kind = "i2c-scl"
+label = "I2C clock"
+
+[attrs.regs]
+type = "string"
+default = ""
+
+[buses.i2c0]
+address = 0x42
+
+[simulation]
+backend = "builtin"
+engine = "i2c-slave"

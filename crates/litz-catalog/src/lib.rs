@@ -630,6 +630,26 @@ impl Registry {
                 include_str!("../builtin/parts/litz-signal-generator.toml"),
             ),
             (
+                "litz-pattern-generator",
+                include_str!("../builtin/parts/litz-pattern-generator.toml"),
+            ),
+            (
+                "litz-i2c-slave",
+                include_str!("../builtin/parts/litz-i2c-slave.toml"),
+            ),
+            (
+                "litz-spi-slave",
+                include_str!("../builtin/parts/litz-spi-slave.toml"),
+            ),
+            (
+                "litz-74hc74",
+                include_str!("../builtin/parts/litz-74hc74.toml"),
+            ),
+            (
+                "litz-74hc245",
+                include_str!("../builtin/parts/litz-74hc245.toml"),
+            ),
+            (
                 "litz-speaker",
                 include_str!("../builtin/parts/litz-speaker.toml"),
             ),
@@ -843,6 +863,38 @@ impl Registry {
                 include_str!("../builtin/parts/litz-mlx90614.toml"),
             ),
             ("litz-fuse", include_str!("../builtin/parts/litz-fuse.toml")),
+            (
+                "litz-bridge-rectifier",
+                include_str!("../builtin/parts/litz-bridge-rectifier.toml"),
+            ),
+            ("litz-tvs", include_str!("../builtin/parts/litz-tvs.toml")),
+            (
+                "litz-schottky-1n5819",
+                include_str!("../builtin/parts/litz-schottky-1n5819.toml"),
+            ),
+            (
+                "litz-schottky-ss34",
+                include_str!("../builtin/parts/litz-schottky-ss34.toml"),
+            ),
+            ("litz-pmos", include_str!("../builtin/parts/litz-pmos.toml")),
+            (
+                "litz-transformer",
+                include_str!("../builtin/parts/litz-transformer.toml"),
+            ),
+            (
+                "litz-bjt-2n3904",
+                include_str!("../builtin/parts/litz-bjt-2n3904.toml"),
+            ),
+            (
+                "litz-bjt-2n3906",
+                include_str!("../builtin/parts/litz-bjt-2n3906.toml"),
+            ),
+            (
+                "litz-ams1117-3v3",
+                include_str!("../builtin/parts/litz-ams1117-3v3.toml"),
+            ),
+            ("litz-7805", include_str!("../builtin/parts/litz-7805.toml")),
+            ("litz-lm358", include_str!("../builtin/parts/litz-lm358.toml")),
             (
                 "litz-trimmer-potentiometer",
                 include_str!("../builtin/parts/litz-trimmer-potentiometer.toml"),

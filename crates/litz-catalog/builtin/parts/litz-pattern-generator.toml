@@ -1,0 +1,38 @@
+[part]
+id = "litz-pattern-generator"
+name = "Pattern generator"
+version = "1.0.0"
+description = "Programmable digital/analog bit-pattern generator"
+license = "MIT"
+
+[pins.OUT]
+kind = "digital-io"
+label = "pattern output"
+
+[pins.GND]
+kind = "ground"
+label = "reference"
+
+[attrs.pattern]
+type = "string"
+default = "10101010"
+
+[attrs.frequency]
+type = "string"
+default = "1k"
+
+[attrs.repeat]
+type = "bool"
+default = true
+
+[attrs.amplitude]
+type = "string"
+default = "3.3"
+
+[attrs.offset]
+type = "string"
+default = "0"
+
+[simulation]
+backend = "builtin"
+engine = "pattern-generator"

@@ -778,3 +778,90 @@ fn a_transient_resistance_change_keeps_the_capacitor_state() {
         first.node_volts[2]
     );
 }
+
+/// High-side PMOS switch: source at 5 V, gate at 0 V, Vth = 1 V, 100 Ω drain
+/// load to ground conducts strongly and pulls drain close to 5 V. When gate
+/// rises to 5 V (Vsg = 0 < Vth), the PMOS cuts off and drain drops to 0 V.
+#[test]
+fn pmos_high_side_switch() {
+    let mut net = Netlist::new(4); // 0 gnd, 1 Vcc, 2 gate, 3 drain
+    net.add(Element::VoltageSource {
+        p: 1,
+        n: 0,
+        volts: 5.0,
+    })
+    .unwrap();
+    let gate = net
+        .add(Element::VoltageSource {
+            p: 2,
+            n: 0,
+            volts: 0.0,
+        })
+        .unwrap();
+    let m = net
+        .add(Element::Pmos {
+            drain: 3,
+            gate: 2,
+            source: 1,
+            model: MosfetModel::pmos(1.0, 0.5),
+        })
+        .unwrap();
+    net.add(Element::Resistor {
+        a: 3,
+        b: 0,
+        ohms: 100.0,
+    })
+    .unwrap();
+
+    let on = net.solve_dc().unwrap();
+    assert!(
+        on.node_volts[3] > 4.5,
+        "PMOS on should pull drain near 5 V, got {:.3}",
+        on.node_volts[3]
+    );
+    assert!(on.probe_current(m).unwrap() > 0.04);
+
+    net.set_voltage(gate, 5.0).unwrap();
+    let off = net.solve_dc().unwrap();
+    assert!(
+        off.node_volts[3] < 1e-6,
+        "PMOS off should drop drain to 0 V, got {:.6}",
+        off.node_volts[3]
+    );
+}
+
+/// Ideal 2:1 step-down transformer: 10 V primary produces 5 V across a 50 Ω
+/// secondary load (0.1 A secondary, 0.05 A primary).
+#[test]
+fn ideal_transformer_step_down_voltage_and_current_ratio() {
+    let mut net = Netlist::new(3); // 0 gnd, 1 primary+, 2 secondary+
+    net.add(Element::VoltageSource {
+        p: 1,
+        n: 0,
+        volts: 10.0,
+    })
+    .unwrap();
+    let xfmr = net
+        .add(Element::Transformer {
+            p1: 1,
+            p2: 0,
+            s1: 2,
+            s2: 0,
+            ratio: 2.0,
+        })
+        .unwrap();
+    let load = net
+        .add(Element::Resistor {
+            a: 2,
+            b: 0,
+            ohms: 50.0,
+        })
+        .unwrap();
+
+    let dc = net.solve_dc().unwrap();
+    assert!((dc.node_volts[2] - 5.0).abs() < 1e-9);
+    let i_load = dc.probe_current(load).unwrap();
+    let i_pri = dc.probe_current(xfmr).unwrap();
+    assert!((i_load - 0.1).abs() < 1e-9);
+    assert!((i_pri - 0.05).abs() < 1e-9);
+}

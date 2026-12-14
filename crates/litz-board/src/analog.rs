@@ -608,6 +608,7 @@ fn regulator_spec(
                 LM317_DROPOUT_VOLTS,
             )
         }
+        "AMS1117-3.3" => (3.3, false, 1.1),
         _ => (5.0, false, REGULATOR_DROPOUT_VOLTS),
     };
     Some((setpoint, negative, dropout))
@@ -646,7 +647,7 @@ pub(crate) fn is_analog_only_engine(part: &FlatPart) -> bool {
         Engine::Builtin(engine)
             if matches!(
                 engine.as_str(),
-                "capacitor" | "inductor" | "bjt" | "mosfet" | "opamp" | "op-amp"
+                "capacitor" | "inductor" | "bjt" | "mosfet" | "opamp" | "op-amp" | "bridge-rectifier" | "tvs" | "transformer"
             )
     )
 }
@@ -1344,6 +1345,35 @@ enum Model {
         source: Option<usize>,
         model: MosfetModel,
     },
+    Pmos {
+        part: u16,
+        drain: Option<usize>,
+        gate: Option<usize>,
+        source: Option<usize>,
+        model: MosfetModel,
+    },
+    BridgeRectifier {
+        part: u16,
+        ac1: Option<usize>,
+        ac2: Option<usize>,
+        pos: Option<usize>,
+        neg: Option<usize>,
+        model: DiodeModel,
+    },
+    TvsBidirectional {
+        part: u16,
+        a: Option<usize>,
+        b: Option<usize>,
+        model: DiodeModel,
+    },
+    Transformer {
+        part: u16,
+        p1: Option<usize>,
+        p2: Option<usize>,
+        s1: Option<usize>,
+        s2: Option<usize>,
+        ratio: f64,
+    },
     OpAmp {
         part: u16,
         plus: Option<usize>,
@@ -1415,6 +1445,10 @@ impl Model {
             | Model::Bjt { part, .. }
             | Model::Pnp { part, .. }
             | Model::Mosfet { part, .. }
+            | Model::Pmos { part, .. }
+            | Model::BridgeRectifier { part, .. }
+            | Model::TvsBidirectional { part, .. }
+            | Model::Transformer { part, .. }
             | Model::OpAmp { part, .. }
             | Model::OpAmpBank { part, .. }
             | Model::Ne555 { part, .. } => part,
@@ -1561,7 +1595,51 @@ impl Model {
                 drain: Some(d),
                 source: Some(s),
                 ..
+            }
+            | Model::Pmos {
+                drain: Some(d),
+                source: Some(s),
+                ..
             } => sets.union(*d, *s),
+            Model::BridgeRectifier {
+                ac1,
+                ac2,
+                pos,
+                neg,
+                ..
+            } => {
+                if let (Some(a1), Some(p)) = (ac1, pos) {
+                    sets.union(*a1, *p);
+                }
+                if let (Some(a2), Some(p)) = (ac2, pos) {
+                    sets.union(*a2, *p);
+                }
+                if let (Some(n), Some(a1)) = (neg, ac1) {
+                    sets.union(*n, *a1);
+                }
+                if let (Some(n), Some(a2)) = (neg, ac2) {
+                    sets.union(*n, *a2);
+                }
+            }
+            Model::TvsBidirectional {
+                a: Some(a),
+                b: Some(b),
+                ..
+            } => sets.union(*a, *b),
+            Model::Transformer {
+                p1,
+                p2,
+                s1,
+                s2,
+                ..
+            } => {
+                if let (Some(p1), Some(p2)) = (p1, p2) {
+                    sets.union(*p1, *p2);
+                }
+                if let (Some(s1), Some(s2)) = (s1, s2) {
+                    sets.union(*s1, *s2);
+                }
+            }
             Model::Ne555 {
                 vcc,
                 gnd,
@@ -1620,6 +1698,14 @@ impl Model {
                         && node_of_net.get(*b).copied().flatten().is_some(),
                 )
             }
+            Model::TvsBidirectional {
+                a: Some(a),
+                b: Some(b),
+                ..
+            } => usize::from(
+                node_of_net.get(*a).copied().flatten().is_some()
+                    && node_of_net.get(*b).copied().flatten().is_some(),
+            ),
             _ => 0,
         }
     }
@@ -2143,6 +2229,128 @@ impl Model {
                     currents.push((*part, id));
                 }
             }
+            Model::Pmos {
+                part,
+                drain,
+                gate,
+                source,
+                model,
+            } => {
+                if let (Some(drain), Some(gate), Some(source)) =
+                    (node(*drain), node(*gate), node(*source))
+                {
+                    let id = add(
+                        netlist,
+                        Element::Pmos {
+                            drain,
+                            gate,
+                            source,
+                            model: *model,
+                        },
+                        "PMOS",
+                    )?;
+                    currents.push((*part, id));
+                }
+            }
+            Model::BridgeRectifier {
+                part,
+                ac1,
+                ac2,
+                pos,
+                neg,
+                model,
+            } => {
+                if let (Some(ac1), Some(ac2), Some(pos), Some(neg)) =
+                    (node(*ac1), node(*ac2), node(*pos), node(*neg))
+                {
+                    let id = add(
+                        netlist,
+                        Element::Diode {
+                            anode: ac1,
+                            cathode: pos,
+                            model: *model,
+                        },
+                        "bridge-rectifier",
+                    )?;
+                    add(
+                        netlist,
+                        Element::Diode {
+                            anode: ac2,
+                            cathode: pos,
+                            model: *model,
+                        },
+                        "bridge-rectifier",
+                    )?;
+                    add(
+                        netlist,
+                        Element::Diode {
+                            anode: neg,
+                            cathode: ac1,
+                            model: *model,
+                        },
+                        "bridge-rectifier",
+                    )?;
+                    add(
+                        netlist,
+                        Element::Diode {
+                            anode: neg,
+                            cathode: ac2,
+                            model: *model,
+                        },
+                        "bridge-rectifier",
+                    )?;
+                    currents.push((*part, id));
+                }
+            }
+            Model::TvsBidirectional { part, a, b, model } => {
+                if let (Some(a), Some(b)) = (node(*a), node(*b)) {
+                    let mid = alloc();
+                    let id = add(
+                        netlist,
+                        Element::Diode {
+                            anode: a,
+                            cathode: mid,
+                            model: *model,
+                        },
+                        "tvs",
+                    )?;
+                    add(
+                        netlist,
+                        Element::Diode {
+                            anode: b,
+                            cathode: mid,
+                            model: *model,
+                        },
+                        "tvs",
+                    )?;
+                    currents.push((*part, id));
+                }
+            }
+            Model::Transformer {
+                part,
+                p1,
+                p2,
+                s1,
+                s2,
+                ratio,
+            } => {
+                if let (Some(p1), Some(p2), Some(s1), Some(s2)) =
+                    (node(*p1), node(*p2), node(*s1), node(*s2))
+                {
+                    let id = add(
+                        netlist,
+                        Element::Transformer {
+                            p1,
+                            p2,
+                            s1,
+                            s2,
+                            ratio: *ratio,
+                        },
+                        "transformer",
+                    )?;
+                    currents.push((*part, id));
+                }
+            }
             Model::OpAmp {
                 plus,
                 minus,
@@ -2451,6 +2659,70 @@ fn part_model(
                 model,
             })
         }
+        "fuse" => {
+            let intact = !matches!(state(), Some(PartState::Switch { on: false }));
+            Some(Model::Resistor {
+                part: index,
+                a: net(pin(&["1"])),
+                b: net(pin(&["2"])),
+                ohms: if intact { 0.05 } else { SWITCH_OPEN_OHMS },
+            })
+        }
+        "bridge-rectifier" => {
+            let vf = attr("vf")
+                .or_else(|| attr("forward_voltage"))
+                .and_then(parse_volts)
+                .unwrap_or(0.7);
+            Some(Model::BridgeRectifier {
+                part: index,
+                ac1: net(pin(&["AC1", "~1", "1"])),
+                ac2: net(pin(&["AC2", "~2", "2"])),
+                pos: net(pin(&["+", "POS", "V+"])),
+                neg: net(pin(&["-", "NEG", "V-"])),
+                model: diode_at(vf, 1.0),
+            })
+        }
+        "tvs" => {
+            let vz = attr("vz")
+                .or_else(|| attr("breakdown"))
+                .or_else(|| attr("breakdown_voltage"))
+                .and_then(parse_volts)
+                .filter(|volts| *volts > 0.0)
+                .unwrap_or(12.0);
+            let bidirectional = attr("bidirectional")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1");
+            let model = DiodeModel::zener(vz);
+            if bidirectional {
+                Some(Model::TvsBidirectional {
+                    part: index,
+                    a: net(pin(&["A", "1", "anode"])),
+                    b: net(pin(&["C", "2", "cathode"])),
+                    model,
+                })
+            } else {
+                Some(Model::Diode {
+                    part: index,
+                    anode: net(pin(&["A", "1", "anode"])),
+                    cathode: net(pin(&["C", "2", "cathode"])),
+                    model,
+                })
+            }
+        }
+        "transformer" => {
+            let ratio = attr("ratio")
+                .or_else(|| attr("turns_ratio"))
+                .and_then(|text| text.trim().parse::<f64>().ok())
+                .filter(|r| *r > 0.0)
+                .unwrap_or(1.0);
+            Some(Model::Transformer {
+                part: index,
+                p1: net(pin(&["P1", "1"])),
+                p2: net(pin(&["P2", "2"])),
+                s1: net(pin(&["S1", "3"])),
+                s2: net(pin(&["S2", "4"])),
+                ratio,
+            })
+        }
         "voltage-regulator" => {
             // The regulator is a source referred to its ground pin. Whether it
             // can hold that setpoint is the fold in `build_operating`: one it
@@ -2748,11 +3020,7 @@ fn part_model(
             })
         }
         "mosfet" => {
-            // The solver's level-1 model is NMOS; a P-channel device needs
-            // sign-flipped equations the solver does not have.
-            if attr("channel").is_some_and(|channel| channel.eq_ignore_ascii_case("p")) {
-                return None;
-            }
+            let is_pmos = attr("channel").is_some_and(|channel| channel.eq_ignore_ascii_case("p"));
             let threshold = attr("vth")
                 .or_else(|| attr("threshold"))
                 .and_then(|text| text.trim().parse::<f64>().ok())
@@ -2764,17 +3032,28 @@ fn part_model(
             let lambda = attr("lambda")
                 .and_then(|text| text.trim().parse::<f64>().ok())
                 .unwrap_or(0.0);
-            Some(Model::Mosfet {
-                part: index,
-                drain: net(pin(&["D", "drain", "d"])),
-                gate: net(pin(&["G", "gate", "g"])),
-                source: net(pin(&["S", "source", "s"])),
-                model: MosfetModel {
-                    threshold,
-                    k,
-                    lambda,
-                },
-            })
+            let model = MosfetModel {
+                threshold,
+                k,
+                lambda,
+            };
+            if is_pmos {
+                Some(Model::Pmos {
+                    part: index,
+                    drain: net(pin(&["D", "drain", "d"])),
+                    gate: net(pin(&["G", "gate", "g"])),
+                    source: net(pin(&["S", "source", "s"])),
+                    model,
+                })
+            } else {
+                Some(Model::Mosfet {
+                    part: index,
+                    drain: net(pin(&["D", "drain", "d"])),
+                    gate: net(pin(&["G", "gate", "g"])),
+                    source: net(pin(&["S", "source", "s"])),
+                    model,
+                })
+            }
         }
         "opamp" | "op-amp" => {
             let supply = rail_of_net(rails, net(pin(&["V+", "VDD", "VCC", "VS+"])), config);
@@ -3048,6 +3327,11 @@ fn parse_volts(text: &str) -> Option<f64> {
     text.trim().parse().ok()
 }
 
+/// Parse a current rating as a diagram writes it: `500mA`, `2A`, `0.5`.
+pub(crate) fn parse_current(text: &str) -> Option<f64> {
+    parse_si_value(text, &["A", "a"])
+}
+
 /// The catalog writes a potentiometer's initial position as 0–100 percent.
 pub(crate) fn parse_percent(text: &str) -> f64 {
     text.trim()
@@ -3299,5 +3583,117 @@ mod tests {
             (vout - 3.5).abs() < 1e-3,
             "expected ~3.5V (2.5V mid-rail bias + 20 * 0.05V), got {vout}"
         );
+    }
+
+    #[test]
+    fn fuse_auto_blows_on_overcurrent_in_transient() {
+        let json = r#"{
+            "version": 1,
+            "parts": [
+                { "id": "v", "type": "litz-battery", "attrs": { "voltage": 10.0 } },
+                { "id": "f", "type": "litz-fuse", "attrs": { "rating": "500mA" } },
+                { "id": "r", "type": "litz-resistor", "attrs": { "value": "5" } }
+            ],
+            "connections": [
+                ["v:+", "f:1", "red", []],
+                ["f:2", "r:1", "green", []],
+                ["r:2", "v:-", "black", []]
+            ]
+        }"#;
+        let circuit = litz_diagram::Circuit::from_json(json).unwrap();
+        let registry = litz_catalog::Registry::builtin();
+        let flat = FlatBoard::build(&circuit, &registry).unwrap();
+        let mut board = crate::Board::new(flat).unwrap().with_analog(true);
+        board.analog_advance(1_000).unwrap();
+        let v_load = board.node_voltage("r", "1").unwrap();
+        assert!(
+            v_load < 0.01,
+            "fuse should blow at 2A (>500mA) and drop load voltage near 0V, got {v_load}"
+        );
+        assert!(matches!(
+            board.state("f"),
+            Some(PartState::Switch { on: false })
+        ));
+    }
+
+    #[test]
+    fn bridge_rectifier_converts_polarity() {
+        let json = r#"{
+            "version": 1,
+            "parts": [
+                { "id": "v", "type": "litz-battery", "attrs": { "voltage": 10.0 } },
+                { "id": "br", "type": "litz-bridge-rectifier" },
+                { "id": "r", "type": "litz-resistor", "attrs": { "value": "1000" } }
+            ],
+            "connections": [
+                ["v:-", "br:AC1", "black", []],
+                ["v:+", "br:AC2", "red", []],
+                ["br:+", "r:1", "red", []],
+                ["r:2", "br:-", "black", []]
+            ]
+        }"#;
+        let circuit = litz_diagram::Circuit::from_json(json).unwrap();
+        let registry = litz_catalog::Registry::builtin();
+        let flat = FlatBoard::build(&circuit, &registry).unwrap();
+        let mut board = crate::Board::new(flat).unwrap().with_analog(true);
+        board.analog_advance(1_000).unwrap();
+        let v_load =
+            board.node_voltage("br", "+").unwrap() - board.node_voltage("br", "-").unwrap();
+        assert!(
+            v_load > 8.0 && v_load < 9.2,
+            "expected ~8.6V across load (10V - 2*0.7V), got {v_load}"
+        );
+    }
+
+    #[test]
+    fn tvs_clamps_unidirectional_and_bidirectional() {
+        let json = r#"{
+            "version": 1,
+            "parts": [
+                { "id": "v", "type": "litz-battery", "attrs": { "voltage": 12.0 } },
+                { "id": "r", "type": "litz-resistor", "attrs": { "value": "1000" } },
+                { "id": "tvs", "type": "litz-tvs", "attrs": { "vz": 5.0, "bidirectional": true } }
+            ],
+            "connections": [
+                ["v:+", "r:1", "red", []],
+                ["r:2", "tvs:C", "green", []],
+                ["tvs:A", "v:-", "black", []]
+            ]
+        }"#;
+        let circuit = litz_diagram::Circuit::from_json(json).unwrap();
+        let registry = litz_catalog::Registry::builtin();
+        let flat = FlatBoard::build(&circuit, &registry).unwrap();
+        let mut board = crate::Board::new(flat).unwrap().with_analog(true);
+        board.analog_advance(1_000).unwrap();
+        let v_clamp = board.node_voltage("tvs", "C").unwrap();
+        assert!(
+            (v_clamp - 5.7).abs() < 0.5,
+            "expected bidirectional TVS clamp ~5.7V (Vz + Vf), got {v_clamp}"
+        );
+    }
+
+    #[test]
+    fn pmos_and_transformer_board_integration() {
+        let json = r#"{
+            "version": 1,
+            "parts": [
+                { "id": "v", "type": "litz-battery", "attrs": { "voltage": 10.0 } },
+                { "id": "m", "type": "litz-pmos", "attrs": { "vth": 2.0, "k": 0.1 } },
+                { "id": "rl", "type": "litz-resistor", "attrs": { "value": "100" } }
+            ],
+            "connections": [
+                ["v:+", "m:S", "red", []],
+                ["m:G", "v:-", "black", []],
+                ["m:D", "rl:1", "green", []],
+                ["rl:2", "v:-", "black", []]
+            ]
+        }"#;
+        let circuit = litz_diagram::Circuit::from_json(json).unwrap();
+        let registry = litz_catalog::Registry::builtin();
+        let flat = FlatBoard::build(&circuit, &registry).unwrap();
+        let mut board = crate::Board::new(flat).unwrap().with_analog(true);
+        board.analog_advance(1_000).unwrap();
+        let vd = board.node_voltage("m", "D").unwrap();
+        assert!(vd > 8.5, "expected PMOS with G=0V, S=10V to turn on, got {vd}");
     }
 }

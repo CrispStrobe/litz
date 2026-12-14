@@ -1,0 +1,39 @@
+[part]
+id = "litz-spi-slave"
+name = "Programmable SPI Slave"
+version = "1.0.0"
+description = "128-byte register-mapped programmable SPI target"
+license = "MIT"
+
+[pins.VCC]
+kind = "power"
+
+[pins.GND]
+kind = "ground"
+
+[pins.SCK]
+kind = "spi-sck"
+label = "SPI clock"
+
+[pins.MISO]
+kind = "spi-miso"
+label = "data from slave"
+
+[pins.MOSI]
+kind = "spi-mosi"
+label = "data to slave"
+
+[pins.CS]
+kind = "spi-cs"
+label = "chip select, active low"
+
+[attrs.regs]
+type = "string"
+default = ""
+
+[buses.spi0]
+cs = "CS"
+
+[simulation]
+backend = "builtin"
+engine = "spi-slave"

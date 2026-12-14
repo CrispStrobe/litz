@@ -417,6 +417,222 @@ fn period_for(hz: f64) -> Tick {
     (TICKS_PER_SEC as f64 / hz).round().max(1.0) as Tick
 }
 
+/// A programmable digital/analog bit-pattern generator.
+///
+/// Streams a user-defined bit sequence (`pattern`, e.g. `"10110010"` or
+/// `"0xB2"`) at `frequency` bits/sec on `OUT`, optionally looping (`repeat`).
+pub struct PatternGenerator {
+    out: u16,
+    bits: Vec<bool>,
+    index: usize,
+    bit_ticks: Tick,
+    repeat: bool,
+    amplitude: f32,
+    offset: f32,
+    next_at: Option<Tick>,
+}
+
+impl PatternGenerator {
+    pub fn build(part: &FlatPart) -> Result<Box<dyn Part>, BuildError> {
+        let out = pin_index(part, "OUT")?;
+        pin_index(part, "GND")?;
+        let bits = part
+            .attrs
+            .get("pattern")
+            .map(|s| parse_pattern(s))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec![true, false, true, false, true, false, true, false]);
+        let hz = part
+            .attrs
+            .get("frequency")
+            .and_then(|t| parse_hz(t))
+            .unwrap_or(1_000.0);
+        let repeat = part
+            .attrs
+            .get("repeat")
+            .map(|s| !matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+            .unwrap_or(true);
+        let amplitude = part
+            .attrs
+            .get("amplitude")
+            .and_then(|t| t.trim().parse::<f32>().ok())
+            .unwrap_or(3.3)
+            .max(0.0);
+        let offset = part
+            .attrs
+            .get("offset")
+            .and_then(|t| t.trim().parse::<f32>().ok())
+            .unwrap_or(0.0);
+        let bit_ticks = period_for(hz);
+        let next_at = if bits.len() > 1 || repeat {
+            Some(bit_ticks)
+        } else {
+            None
+        };
+        Ok(Box::new(Self {
+            out,
+            bits,
+            index: 0,
+            bit_ticks,
+            repeat,
+            amplitude,
+            offset,
+            next_at,
+        }))
+    }
+
+    fn current_bit(&self) -> bool {
+        self.bits.get(self.index).copied().unwrap_or(false)
+    }
+}
+
+impl Part for PatternGenerator {
+    fn drive(&self, pin: PinId) -> Drive {
+        if pin.0 == self.out {
+            Drive::strong(if self.current_bit() {
+                Level::High
+            } else {
+                Level::Low
+            })
+        } else {
+            Drive::HIGH_Z
+        }
+    }
+
+    fn set_pin(&mut self, _pin: PinId, _level: Level, _now: Tick) {}
+
+    fn next_event(&self) -> Option<Tick> {
+        self.next_at
+    }
+
+    fn advance(&mut self, now: Tick) {
+        let Some(at) = self.next_at else {
+            return;
+        };
+        if now < at {
+            return;
+        }
+        if self.bits.is_empty() {
+            self.next_at = None;
+            return;
+        }
+        let step = self.bit_ticks.max(1);
+        let steps = ((now - at) / step + 1) as usize;
+        let next_idx = self.index + steps;
+        if next_idx < self.bits.len() {
+            self.index = next_idx;
+            let last = at + ((steps - 1) as Tick) * step;
+            self.next_at = Some(last.saturating_add(step));
+        } else if self.repeat {
+            self.index = next_idx % self.bits.len();
+            let last = at + ((steps - 1) as Tick) * step;
+            self.next_at = Some(last.saturating_add(step));
+        } else {
+            self.index = self.bits.len() - 1;
+            self.next_at = None;
+        }
+    }
+
+    fn analog(&self, pin: PinId) -> Option<f32> {
+        if pin.0 != self.out {
+            return None;
+        }
+        Some(if self.current_bit() {
+            self.offset + self.amplitude
+        } else {
+            self.offset
+        })
+    }
+
+    fn set_named_control(&mut self, name: &str, value: &str) -> bool {
+        match name {
+            "pattern" => {
+                let parsed = parse_pattern(value);
+                if parsed.is_empty() {
+                    return false;
+                }
+                self.bits = parsed;
+                self.index = 0;
+                self.next_at = if self.bits.len() > 1 || self.repeat {
+                    Some(self.bit_ticks)
+                } else {
+                    None
+                };
+                true
+            }
+            "frequency" => match parse_hz(value) {
+                Some(hz) => {
+                    self.bit_ticks = period_for(hz);
+                    true
+                }
+                None => false,
+            },
+            "repeat" => {
+                self.repeat = !matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "0" | "false" | "off" | "no"
+                );
+                true
+            }
+            "amplitude" => match value.trim().parse::<f32>() {
+                Ok(v) if v >= 0.0 => {
+                    self.amplitude = v;
+                    true
+                }
+                _ => false,
+            },
+            "offset" => match value.trim().parse::<f32>() {
+                Ok(v) => {
+                    self.offset = v;
+                    true
+                }
+                _ => false,
+            },
+            "reset" => {
+                self.index = 0;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+fn parse_pattern(text: &str) -> Vec<bool> {
+    let trimmed = text.trim();
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        let mut bits = Vec::new();
+        for ch in hex.chars() {
+            if ch == '_' || ch.is_whitespace() {
+                continue;
+            }
+            let Some(nibble) = ch.to_digit(16) else {
+                return Vec::new();
+            };
+            for shift in (0..4).rev() {
+                bits.push(((nibble >> shift) & 1) != 0);
+            }
+        }
+        return bits;
+    }
+    let body = trimmed
+        .strip_prefix("0b")
+        .or_else(|| trimmed.strip_prefix("0B"))
+        .unwrap_or(trimmed);
+    let mut bits = Vec::new();
+    for ch in body.chars() {
+        match ch {
+            '1' => bits.push(true),
+            '0' => bits.push(false),
+            '_' | ' ' | '\t' | ',' => {}
+            _ => return Vec::new(),
+        }
+    }
+    bits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

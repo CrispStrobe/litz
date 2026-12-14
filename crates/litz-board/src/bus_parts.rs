@@ -1875,6 +1875,244 @@ impl I2cDevice for Tca9548a {
     }
 }
 
+// ------------------------------------------------------------------ Programmable I2C/SPI Slaves
+
+fn parse_hex_or_dec_u8(text: &str) -> Option<u8> {
+    let s = text.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u8::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse::<u8>().ok()
+    }
+}
+
+fn apply_reg_spec(registers: &mut [u8; 256], spec: &str) {
+    for entry in spec.split([',', ';', ' ']) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let Some((addr_s, val_s)) = entry.split_once('=').or_else(|| entry.split_once(':')) else {
+            continue;
+        };
+        if let (Some(addr), Some(val)) = (parse_hex_or_dec_u8(addr_s), parse_hex_or_dec_u8(val_s)) {
+            registers[addr as usize] = val;
+        }
+    }
+}
+
+/// A programmable 256-byte register-mapped I2C slave for prototyping and
+/// stimulus injection.
+///
+/// The first write byte selects the register pointer, subsequent writes store
+/// bytes and auto-increment the pointer, and reads return bytes starting from
+/// the pointer. Initial registers can be seeded via the `regs` attribute
+/// (`"0x00=0x55,0x01=0xAA"`), and updated live via `set_named_control`.
+pub struct ProgrammableI2cSlave {
+    registers: [u8; 256],
+    pointer: u8,
+    first_write: bool,
+    reading: bool,
+}
+
+impl ProgrammableI2cSlave {
+    pub fn new() -> Self {
+        Self {
+            registers: [0u8; 256],
+            pointer: 0,
+            first_write: true,
+            reading: false,
+        }
+    }
+
+    pub fn from_attrs(attrs: &BTreeMap<String, String>) -> Self {
+        let mut slave = Self::new();
+        if let Some(spec) = attrs.get("regs") {
+            apply_reg_spec(&mut slave.registers, spec);
+        }
+        slave
+    }
+
+    pub fn register(&self, addr: u8) -> u8 {
+        self.registers[addr as usize]
+    }
+
+    pub fn set_register(&mut self, addr: u8, value: u8) {
+        self.registers[addr as usize] = value;
+    }
+
+    pub fn set_named_control(&mut self, name: &str, value: &str) -> bool {
+        if name == "regs" {
+            apply_reg_spec(&mut self.registers, value);
+            return true;
+        }
+        if name == "reset" {
+            self.registers.fill(0);
+            self.pointer = 0;
+            return true;
+        }
+        if let Some(addr_s) = name.strip_prefix("reg:")
+            && let (Some(addr), Some(val)) =
+                (parse_hex_or_dec_u8(addr_s), parse_hex_or_dec_u8(value))
+        {
+            self.registers[addr as usize] = val;
+            return true;
+        }
+        false
+    }
+}
+
+impl Default for ProgrammableI2cSlave {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl I2cDevice for ProgrammableI2cSlave {
+    fn connect(&mut self, read: bool) {
+        self.reading = read;
+        if !read {
+            self.first_write = true;
+        }
+    }
+
+    fn read(&mut self) -> u8 {
+        if !self.reading {
+            return 0;
+        }
+        let value = self.registers[self.pointer as usize];
+        self.pointer = self.pointer.wrapping_add(1);
+        value
+    }
+
+    fn write(&mut self, byte: u8) -> bool {
+        if self.reading {
+            return false;
+        }
+        if self.first_write {
+            self.pointer = byte;
+            self.first_write = false;
+        } else {
+            self.registers[self.pointer as usize] = byte;
+            self.pointer = self.pointer.wrapping_add(1);
+        }
+        true
+    }
+
+    fn stop(&mut self) {
+        self.reading = false;
+        self.first_write = true;
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
+    }
+}
+
+/// A programmable 128-byte register-mapped SPI slave.
+///
+/// The first byte carries `R/W` in bit 7 (`1` = read, `0` = write) and the
+/// 7-bit register address in bits `6..=0`, auto-incrementing across burst
+/// transfers.
+pub struct ProgrammableSpiSlave {
+    registers: [u8; 128],
+    selected: bool,
+}
+
+impl ProgrammableSpiSlave {
+    pub fn new() -> Self {
+        Self {
+            registers: [0u8; 128],
+            selected: false,
+        }
+    }
+
+    pub fn from_attrs(attrs: &BTreeMap<String, String>) -> Self {
+        let mut slave = Self::new();
+        if let Some(spec) = attrs.get("regs") {
+            let mut full = [0u8; 256];
+            apply_reg_spec(&mut full, spec);
+            slave.registers.copy_from_slice(&full[..128]);
+        }
+        slave
+    }
+
+    pub fn register(&self, addr: u8) -> u8 {
+        self.registers[(addr & 0x7f) as usize]
+    }
+
+    pub fn set_register(&mut self, addr: u8, value: u8) {
+        self.registers[(addr & 0x7f) as usize] = value;
+    }
+
+    pub fn set_named_control(&mut self, name: &str, value: &str) -> bool {
+        if name == "regs" {
+            let mut full = [0u8; 256];
+            full[..128].copy_from_slice(&self.registers);
+            apply_reg_spec(&mut full, value);
+            self.registers.copy_from_slice(&full[..128]);
+            return true;
+        }
+        if name == "reset" {
+            self.registers.fill(0);
+            return true;
+        }
+        if let Some(addr_s) = name.strip_prefix("reg:")
+            && let (Some(addr), Some(val)) =
+                (parse_hex_or_dec_u8(addr_s), parse_hex_or_dec_u8(value))
+        {
+            self.registers[(addr & 0x7f) as usize] = val;
+            return true;
+        }
+        false
+    }
+}
+
+impl Default for ProgrammableSpiSlave {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SpiDevice for ProgrammableSpiSlave {
+    fn select(&mut self, selected: bool) {
+        self.selected = selected;
+    }
+
+    fn transfer(&mut self, tx: &[u8], rx_len: usize) -> Vec<u8> {
+        if !self.selected || tx.is_empty() {
+            return vec![0xff; rx_len];
+        }
+        let read = (tx[0] & 0x80) != 0;
+        let mut addr = (tx[0] & 0x7f) as usize;
+        let mut out = vec![0u8; rx_len];
+        if read {
+            for slot in out.iter_mut().skip(1) {
+                *slot = self.registers[addr];
+                addr = (addr + 1) & 0x7f;
+            }
+        } else {
+            for &byte in tx.iter().skip(1) {
+                self.registers[addr] = byte;
+                addr = (addr + 1) & 0x7f;
+            }
+        }
+        out
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

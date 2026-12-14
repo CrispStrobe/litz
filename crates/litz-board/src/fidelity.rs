@@ -159,6 +159,233 @@ impl FidelityDeck {
     ) -> Result<litz_spice::Tran, Error> {
         self.deck.tran(tstep, tstop, tstart, tmax, uic)
     }
+
+    /// Run a BOM-tolerance Monte Carlo DC operating point sweep on `net`.
+    ///
+    /// Every passive `R*`, `C*`, and `L*` card in the deck is perturbed per
+    /// run with a truncated Gaussian multiplier (`±3σ` clamped, `sigma =
+    /// tolerance_pct / 100.0 / 3.0`, or uniform if `gaussian == false`) using
+    /// a deterministic SplitMix64 PRNG seeded by `seed`.
+    pub fn monte_carlo_op(
+        &self,
+        net: u16,
+        runs: usize,
+        tolerance_pct: f64,
+        seed: u64,
+        gaussian: bool,
+    ) -> Result<MonteCarloReport, Error> {
+        if runs == 0 || runs > 2000 {
+            return Err(Error::Simulation(format!(
+                "monte_carlo_op runs={runs} must be in 1..=2000"
+            )));
+        }
+        if !tolerance_pct.is_finite() || tolerance_pct < 0.0 || tolerance_pct > 100.0 {
+            return Err(Error::Simulation(format!(
+                "monte_carlo_op tolerance_pct={tolerance_pct} must be in 0..=100"
+            )));
+        }
+        let baseline_op = self.deck.op()?;
+        let baseline = self.node_voltage(&baseline_op.solution, net).ok_or_else(|| {
+            Error::Simulation(format!("net {net} is not present in baseline OP solution"))
+        })?;
+
+        let frac = tolerance_pct / 100.0;
+        let mut rng = SplitMix64::new(seed);
+        let mut samples = Vec::with_capacity(runs);
+
+        for run_idx in 0..runs {
+            let perturbed = perturb_passive_cards(&self.text, frac, gaussian, &mut rng);
+            let deck = SpiceDeck::from_text("litz-mc.cir", &perturbed)?;
+            let op = deck.op()?;
+            let v = self.node_voltage(&op.solution, net).ok_or_else(|| {
+                Error::Simulation(format!(
+                    "net {net} missing in Monte Carlo run {run_idx}"
+                ))
+            })?;
+            samples.push(v);
+        }
+
+        Ok(MonteCarloReport::from_samples(baseline, samples))
+    }
+}
+
+/// Summary statistics and raw samples from a SPICE Monte Carlo sweep.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonteCarloReport {
+    pub runs: usize,
+    pub baseline: f64,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    pub std_dev: f64,
+    pub p5: f64,
+    pub p95: f64,
+    pub samples: Vec<f64>,
+}
+
+impl MonteCarloReport {
+    pub fn from_samples(baseline: f64, samples: Vec<f64>) -> Self {
+        let runs = samples.len();
+        if runs == 0 {
+            return Self {
+                runs: 0,
+                baseline,
+                min: baseline,
+                max: baseline,
+                mean: baseline,
+                std_dev: 0.0,
+                p5: baseline,
+                p95: baseline,
+                samples,
+            };
+        }
+        let mut sorted = samples.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let min = sorted[0];
+        let max = sorted[runs - 1];
+        let mean = samples.iter().sum::<f64>() / runs as f64;
+        let var = samples
+            .iter()
+            .map(|&v| {
+                let d = v - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / runs as f64;
+        let std_dev = var.sqrt();
+        let p5 = percentile_sorted(&sorted, 0.05);
+        let p95 = percentile_sorted(&sorted, 0.95);
+        Self {
+            runs,
+            baseline,
+            min,
+            max,
+            mean,
+            std_dev,
+            p5,
+            p95,
+            samples,
+        }
+    }
+}
+
+fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    if sorted.len() == 1 {
+        return sorted[0];
+    }
+    let idx = p.clamp(0.0, 1.0) * (sorted.len() - 1) as f64;
+    let lo = idx.floor() as usize;
+    let hi = idx.ceil() as usize;
+    let frac = idx - lo as f64;
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        let bits = (self.next_u64() >> 11).max(1);
+        bits as f64 / ((1u64 << 53) as f64)
+    }
+
+    fn next_normal(&mut self) -> f64 {
+        let u1 = self.next_f64().clamp(1e-12, 1.0);
+        let u2 = self.next_f64();
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    }
+}
+
+fn perturb_passive_cards(
+    text: &str,
+    frac: f64,
+    gaussian: bool,
+    rng: &mut SplitMix64,
+) -> String {
+    if frac <= 0.0 {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        let first = trimmed.chars().next();
+        if idx > 0
+            && matches!(first, Some('R' | 'r' | 'C' | 'c' | 'L' | 'l'))
+            && !trimmed.starts_with('.')
+        {
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() >= 4
+                && let Some(val) = parse_spice_value(parts[3])
+            {
+                let delta = if gaussian {
+                    (rng.next_normal() / 3.0).clamp(-1.0, 1.0) * frac
+                } else {
+                    (rng.next_f64() * 2.0 - 1.0) * frac
+                };
+                let new_val = (val * (1.0 + delta)).max(1e-18);
+                out.push_str(parts[0]);
+                out.push(' ');
+                out.push_str(parts[1]);
+                out.push(' ');
+                out.push_str(parts[2]);
+                out.push(' ');
+                out.push_str(&format_value(new_val));
+                for extra in &parts[4..] {
+                    out.push(' ');
+                    out.push_str(extra);
+                }
+                out.push('\n');
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn parse_spice_value(token: &str) -> Option<f64> {
+    let s = token.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(v) = s.parse::<f64>() {
+        return Some(v);
+    }
+    let lower = s.to_ascii_lowercase();
+    let suffixes = [
+        ("meg", 1e6),
+        ("t", 1e12),
+        ("g", 1e9),
+        ("k", 1e3),
+        ("m", 1e-3),
+        ("u", 1e-6),
+        ("n", 1e-9),
+        ("p", 1e-12),
+        ("f", 1e-15),
+    ];
+    for (suf, scale) in suffixes {
+        if let Some(num) = lower.strip_suffix(suf)
+            && let Ok(v) = num.parse::<f64>()
+        {
+            return Some(v * scale);
+        }
+    }
+    None
 }
 
 /// Build a fidelity deck from the circuit the board solved.
@@ -506,6 +733,31 @@ fn element_card(element: &Element, index: usize) -> Option<(String, String)> {
                 model_card,
             )
         }
+        Element::Pmos {
+            drain,
+            gate,
+            source,
+            model,
+        } => {
+            let name = format!("MM{index}");
+            let model_card = format!(
+                ".model {name} PMOS(VTO=-{} KP={} LAMBDA={})\n",
+                value(model.threshold),
+                value(model.k),
+                value(model.lambda)
+            );
+            (
+                format!(
+                    "M{index} {} {} {} {} {name}",
+                    n(drain),
+                    n(gate),
+                    n(source),
+                    n(source)
+                ),
+                model_card,
+            )
+        }
+        Element::Transformer { .. } => return None,
         Element::OpAmp {
             plus,
             minus,
@@ -596,5 +848,22 @@ mod tests {
         let model = VendorModel::identity("u1", library, "gain").unwrap();
         assert_eq!(model.target, "u1");
         assert_eq!(model.subcircuit, "gain");
+    }
+
+    #[test]
+    fn monte_carlo_perturbs_passive_cards_deterministically() {
+        let mut rng = SplitMix64::new(42);
+        let deck = "litz test\nV1 n1 0 DC 5\nR1 n1 n2 1e3\nR2 n2 0 1e3\n.end\n";
+        let perturbed = perturb_passive_cards(deck, 0.05, true, &mut rng);
+        assert!(perturbed.contains("V1 n1 0 DC 5"));
+        assert!(!perturbed.contains("R1 n1 n2 1e3\nR2 n2 0 1e3\n"));
+        assert_eq!(parse_spice_value("10k"), Some(10_000.0));
+        assert_eq!(parse_spice_value("4.7u"), Some(4.7e-6));
+        assert_eq!(parse_spice_value("1e-9"), Some(1e-9));
+        let report = MonteCarloReport::from_samples(2.5, vec![2.4, 2.5, 2.6]);
+        assert_eq!(report.runs, 3);
+        assert!((report.mean - 2.5).abs() < 1e-12);
+        assert!((report.min - 2.4).abs() < 1e-12);
+        assert!((report.max - 2.6).abs() < 1e-12);
     }
 }

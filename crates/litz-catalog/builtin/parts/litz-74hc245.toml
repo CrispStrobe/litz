@@ -1,0 +1,90 @@
+[part]
+id = "litz-74hc245"
+name = "74HC245"
+version = "1.0.0"
+description = "Octal bus transceiver with 3-state outputs"
+license = "MIT"
+
+[pins.DIR]
+kind = "digital-in"
+number = 1
+
+[pins.A0]
+kind = "digital-io"
+number = 2
+
+[pins.A1]
+kind = "digital-io"
+number = 3
+
+[pins.A2]
+kind = "digital-io"
+number = 4
+
+[pins.A3]
+kind = "digital-io"
+number = 5
+
+[pins.A4]
+kind = "digital-io"
+number = 6
+
+[pins.A5]
+kind = "digital-io"
+number = 7
+
+[pins.A6]
+kind = "digital-io"
+number = 8
+
+[pins.A7]
+kind = "digital-io"
+number = 9
+
+[pins.GND]
+kind = "ground"
+number = 10
+
+[pins.B7]
+kind = "digital-io"
+number = 11
+
+[pins.B6]
+kind = "digital-io"
+number = 12
+
+[pins.B5]
+kind = "digital-io"
+number = 13
+
+[pins.B4]
+kind = "digital-io"
+number = 14
+
+[pins.B3]
+kind = "digital-io"
+number = 15
+
+[pins.B2]
+kind = "digital-io"
+number = 16
+
+[pins.B1]
+kind = "digital-io"
+number = 17
+
+[pins.B0]
+kind = "digital-io"
+number = 18
+
+[pins.OE]
+kind = "digital-in"
+number = 19
+
+[pins.VCC]
+kind = "power"
+number = 20
+
+[simulation]
+backend = "builtin"
+engine = "74hc245"

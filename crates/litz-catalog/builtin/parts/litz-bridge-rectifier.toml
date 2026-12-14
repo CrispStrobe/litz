@@ -1,0 +1,30 @@
+[part]
+id = "litz-bridge-rectifier"
+name = "Bridge rectifier"
+version = "1.0.0"
+description = "Full-wave four-diode bridge rectifier"
+license = "MIT"
+
+[pins.AC1]
+kind = "passive"
+label = "AC input 1"
+
+[pins.AC2]
+kind = "passive"
+label = "AC input 2"
+
+[pins."+"]
+kind = "passive"
+label = "DC positive"
+
+[pins."-"]
+kind = "passive"
+label = "DC negative"
+
+[attrs.vf]
+type = "float"
+default = 0.7
+
+[simulation]
+backend = "builtin"
+engine = "bridge-rectifier"

@@ -1,0 +1,22 @@
+[part]
+id = "litz-schottky-ss34"
+name = "SS34 Schottky diode"
+version = "1.0.0"
+description = "3A 40V SMD Schottky barrier rectifier diode"
+license = "MIT"
+
+[pins.A]
+kind = "passive"
+label = "anode"
+
+[pins.C]
+kind = "passive"
+label = "cathode"
+
+[attrs.vf]
+type = "float"
+default = 0.45
+
+[simulation]
+backend = "builtin"
+engine = "diode"

@@ -1,0 +1,30 @@
+[part]
+id = "litz-transformer"
+name = "Ideal transformer"
+version = "1.0.0"
+description = "Galvanically isolated ideal transformer (V_S / V_P = ratio)"
+license = "MIT"
+
+[pins.P1]
+kind = "passive"
+label = "primary 1"
+
+[pins.P2]
+kind = "passive"
+label = "primary 2"
+
+[pins.S1]
+kind = "passive"
+label = "secondary 1"
+
+[pins.S2]
+kind = "passive"
+label = "secondary 2"
+
+[attrs.ratio]
+type = "float"
+default = 1.0
+
+[simulation]
+backend = "builtin"
+engine = "transformer"

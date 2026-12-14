@@ -53,6 +53,9 @@
 //! | [`litz_fidelity_deck`] | `(handle, dst, cap) -> u32` | the SPICE deck for the current circuit |
 //! | [`litz_fidelity_op`] | `(handle, dst, cap) -> u32` | pin and node voltages from the fidelity engine, as JSON |
 //! | [`litz_fidelity_ac`] | `(handle, req, req_len, dst, cap) -> u32` | an AC sweep from a JSON request |
+//! | [`litz_fidelity_monte_carlo`] | `(handle, req, req_len, dst, cap) -> u32` | a BOM-tolerance Monte Carlo sweep from a JSON request |
+//! | [`litz_scope_fft`] | `(handle, req, req_len, dst, cap) -> u32` | FFT spectrum and THD on a probe from a JSON request |
+//! | [`litz_scope_math`] | `(handle, req, req_len, dst, cap) -> u32` | waveform math across probes from a JSON request |
 //! | [`litz_vendor_bind`] | `(handle, req, req_len) -> i32` | bind a part to a vendor subcircuit |
 //! | [`litz_vendor_unbind`] | `(handle, id, id_len) -> i32` | drop a part's vendor binding |
 //! | [`litz_gpio_level`] | `(handle, pin: u32) -> i32` | a chip pad's level |
@@ -915,6 +918,33 @@ pub mod abi {
         }
     }
 
+    /// Run a BOM-tolerance Monte Carlo DC operating point sweep from a JSON request.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn litz_fidelity_monte_carlo(
+        handle: u32,
+        request_ptr: u32,
+        request_len: u32,
+        dst_ptr: u32,
+        cap: u32,
+    ) -> u32 {
+        clear_error();
+        if !has_session(handle) {
+            return error_u32(missing_session(handle));
+        }
+        let request = match memory::to_string(request_ptr, request_len, "Monte Carlo request") {
+            Ok(request) => request,
+            Err(message) => return error_u32(message),
+        };
+        if dst_ptr == 0 || cap == 0 {
+            return 0;
+        }
+        match with_session(handle, |session| session.fidelity_monte_carlo(&request)) {
+            Some(Ok(text)) => memory::copy_out(dst_ptr, cap, text.as_bytes()),
+            Some(Err(message)) => error_u32(message),
+            None => error_u32(missing_session(handle)),
+        }
+    }
+
     /// Bind a part to a vendor subcircuit; `1` on success.
     #[unsafe(no_mangle)]
     pub extern "C" fn litz_vendor_bind(handle: u32, request_ptr: u32, request_len: u32) -> i32 {
@@ -1260,6 +1290,60 @@ pub mod abi {
         clear_error();
         match with_session(handle, |session| session.scope_json()) {
             Some(text) => memory::copy_out(dst_ptr, cap, text.as_bytes()),
+            None => error_u32(missing_session(handle)),
+        }
+    }
+
+    /// Compute FFT spectrum and THD on a named probe from a JSON request.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn litz_scope_fft(
+        handle: u32,
+        request_ptr: u32,
+        request_len: u32,
+        dst_ptr: u32,
+        cap: u32,
+    ) -> u32 {
+        clear_error();
+        if !has_session(handle) {
+            return error_u32(missing_session(handle));
+        }
+        let request = match memory::to_string(request_ptr, request_len, "FFT request") {
+            Ok(request) => request,
+            Err(message) => return error_u32(message),
+        };
+        if dst_ptr == 0 || cap == 0 {
+            return 0;
+        }
+        match with_session(handle, |session| session.scope_fft(&request)) {
+            Some(Ok(text)) => memory::copy_out(dst_ptr, cap, text.as_bytes()),
+            Some(Err(message)) => error_u32(message),
+            None => error_u32(missing_session(handle)),
+        }
+    }
+
+    /// Evaluate a waveform math expression across two probes from a JSON request.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn litz_scope_math(
+        handle: u32,
+        request_ptr: u32,
+        request_len: u32,
+        dst_ptr: u32,
+        cap: u32,
+    ) -> u32 {
+        clear_error();
+        if !has_session(handle) {
+            return error_u32(missing_session(handle));
+        }
+        let request = match memory::to_string(request_ptr, request_len, "math request") {
+            Ok(request) => request,
+            Err(message) => return error_u32(message),
+        };
+        if dst_ptr == 0 || cap == 0 {
+            return 0;
+        }
+        match with_session(handle, |session| session.scope_math(&request)) {
+            Some(Ok(text)) => memory::copy_out(dst_ptr, cap, text.as_bytes()),
+            Some(Err(message)) => error_u32(message),
             None => error_u32(missing_session(handle)),
         }
     }

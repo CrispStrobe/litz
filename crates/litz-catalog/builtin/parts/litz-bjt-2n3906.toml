@@ -1,0 +1,39 @@
+[part]
+id = "litz-bjt-2n3906"
+name = "2N3906 PNP transistor"
+version = "1.0.0"
+description = "General-purpose PNP bipolar junction transistor"
+license = "MIT"
+
+[pins.C]
+kind = "passive"
+label = "collector"
+
+[pins.B]
+kind = "passive"
+label = "base"
+
+[pins.E]
+kind = "passive"
+label = "emitter"
+
+[attrs.polarity]
+type = "enum"
+values = ["npn", "pnp"]
+default = "pnp"
+
+[attrs.beta]
+type = "float"
+default = 200.0
+
+[attrs.vbe]
+type = "float"
+default = 0.7
+
+[attrs.early_voltage]
+type = "float"
+default = 100.0
+
+[simulation]
+backend = "builtin"
+engine = "bjt"

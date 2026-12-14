@@ -83,6 +83,7 @@ pub mod sid;
 pub mod signal_gen;
 pub mod sigrok;
 pub mod sn76489;
+pub mod spectrum;
 pub mod storage;
 pub mod stream;
 pub mod switch;
@@ -104,7 +105,10 @@ pub mod ymfm;
 pub use analog::{AnalogConfig, AnalogSolution};
 pub use block::Image;
 pub use bus::{Buses, I2c, I2cDevice, Spi, SpiDevice, Uart, UartPeer};
-pub use bus_parts::{DateTime, Ds3231, Mcp3008, Mpu6050, Pcf8574, Ssd1306};
+pub use bus_parts::{
+    DateTime, Ds3231, Mcp3008, Mpu6050, Pcf8574, ProgrammableI2cSlave, ProgrammableSpiSlave,
+    Ssd1306,
+};
 pub use chip::{Chip, ChipDebug, ChipInfo, FlashLayout, ImageKind, Input, RunResult, Stop};
 pub use devices::Bmp280;
 pub use displays::{Epd, EpdSize, Hd44780, Ili9341, Lcd1602, Lcd2004};
@@ -115,7 +119,8 @@ pub use flatten::{
 pub use inputs::{AnalogJoystick, DipSwitch, MembraneKeypad, RotaryEncoder, TiltSwitch};
 pub use litz_ble::{Beacon, BleConfig};
 pub use litz_radio::{Packet, RadioConfig, RadioHub, RadioHubHandle, RadioId, RadioStats};
-pub use logic::{Cd4017, Cd4051, Cd4094, Gate, GateFn, Hc164, Hc573};
+pub use fidelity::MonteCarloReport;
+pub use logic::{Cd4017, Cd4051, Cd4094, Gate, GateFn, Hc164, Hc245, Hc573, Hc74};
 pub use outputs::{NeoPixel, Stepper};
 pub use pin_parts::{
     Bjt, Capacitor, Dht22, DhtReading, Hc138, Hc165, HcSr04, Inductor, L293d, LedBarGraph, Mosfet,
@@ -131,7 +136,8 @@ pub use runtime::{
 pub use sensors::{
     FlameSensor, GasSensor, GpsNeo6m, HeartBeatSensor, Hx711, IrReceiver, NecFrame, Pms5003,
 };
-pub use signal_gen::{SignalGenerator, Wave};
+pub use signal_gen::{PatternGenerator, SignalGenerator, Wave};
+pub use spectrum::{MathOp, SpectrumBin, SpectrumReport, TraceStats};
 pub use storage::MicroSd;
 pub use touch::Xpt2046;
 

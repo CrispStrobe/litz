@@ -1262,63 +1262,100 @@ impl Board {
     /// Step the live transient by `dt_ns`, if there is one.
     fn step_transient(&mut self, dt_ns: u64) -> Result<AnalogSolution, String> {
         let config = self.analog_config;
-        let run = self
-            .analog_transient
-            .as_mut()
-            .ok_or_else(|| "analog: no transient is running".to_string())?;
-        if !run.ne555_states.is_empty() {
-            let mut src_updates: Vec<(litz_analog::ElementId, f64)> = Vec::new();
-            let mut res_updates: Vec<(litz_analog::ElementId, f64)> = Vec::new();
-            {
-                let prev_v = run.run.solution().map(|s| s.node_volts.as_slice());
-                let node_v = |node: Option<usize>| -> Option<f64> {
-                    let n = node?;
-                    prev_v.and_then(|v| v.get(n).copied())
-                };
-                for (idx, inst) in run.circuit.ne555s().iter().enumerate() {
-                    let v_vcc = node_v(inst.vcc).unwrap_or(5.0);
-                    let v_gnd = node_v(inst.gnd).unwrap_or(0.0);
-                    let v_ctrl = node_v(inst.ctrl)
-                        .unwrap_or_else(|| v_gnd + (2.0 / 3.0) * (v_vcc - v_gnd));
-                    let v_trig_th = v_gnd + 0.5 * (v_ctrl - v_gnd);
-                    let v_trig = node_v(inst.trig).unwrap_or(v_vcc);
-                    let v_thres = node_v(inst.thres).unwrap_or(v_gnd);
-                    let v_reset = node_v(inst.reset).unwrap_or(v_vcc);
-                    let q = &mut run.ne555_states[idx];
-                    if v_reset < v_gnd + 0.7 {
-                        *q = false;
-                    } else if v_trig < v_trig_th {
-                        *q = true;
-                    } else if v_thres > v_ctrl {
-                        *q = false;
-                    }
-                    if let Some(src) = inst.out_source {
-                        let out_v = if *q { (v_vcc - v_gnd - 0.1).max(0.0) } else { 0.05 };
-                        src_updates.push((src, out_v));
-                    }
-                    if let Some(res) = inst.disch_res {
-                        let disch_ohms = if *q { 1e9 } else { 10.0 };
-                        res_updates.push((res, disch_ohms));
+        let (at_ns, solution) = {
+            let run = self
+                .analog_transient
+                .as_mut()
+                .ok_or_else(|| "analog: no transient is running".to_string())?;
+            if !run.ne555_states.is_empty() {
+                let mut src_updates: Vec<(litz_analog::ElementId, f64)> = Vec::new();
+                let mut res_updates: Vec<(litz_analog::ElementId, f64)> = Vec::new();
+                {
+                    let prev_v = run.run.solution().map(|s| s.node_volts.as_slice());
+                    let node_v = |node: Option<usize>| -> Option<f64> {
+                        let n = node?;
+                        prev_v.and_then(|v| v.get(n).copied())
+                    };
+                    for (idx, inst) in run.circuit.ne555s().iter().enumerate() {
+                        let v_vcc = node_v(inst.vcc).unwrap_or(5.0);
+                        let v_gnd = node_v(inst.gnd).unwrap_or(0.0);
+                        let v_ctrl = node_v(inst.ctrl)
+                            .unwrap_or_else(|| v_gnd + (2.0 / 3.0) * (v_vcc - v_gnd));
+                        let v_trig_th = v_gnd + 0.5 * (v_ctrl - v_gnd);
+                        let v_trig = node_v(inst.trig).unwrap_or(v_vcc);
+                        let v_thres = node_v(inst.thres).unwrap_or(v_gnd);
+                        let v_reset = node_v(inst.reset).unwrap_or(v_vcc);
+                        let q = &mut run.ne555_states[idx];
+                        if v_reset < v_gnd + 0.7 {
+                            *q = false;
+                        } else if v_trig < v_trig_th {
+                            *q = true;
+                        } else if v_thres > v_ctrl {
+                            *q = false;
+                        }
+                        if let Some(src) = inst.out_source {
+                            let out_v = if *q { (v_vcc - v_gnd - 0.1).max(0.0) } else { 0.05 };
+                            src_updates.push((src, out_v));
+                        }
+                        if let Some(res) = inst.disch_res {
+                            let disch_ohms = if *q { 1e9 } else { 10.0 };
+                            res_updates.push((res, disch_ohms));
+                        }
                     }
                 }
+                for (src, out_v) in src_updates {
+                    let _ = run.run.set_source_voltage(src, out_v);
+                }
+                for (res, disch_ohms) in res_updates {
+                    let _ = run.run.set_resistance(res, disch_ohms);
+                }
             }
-            for (src, out_v) in src_updates {
-                let _ = run.run.set_source_voltage(src, out_v);
+            let solved = run
+                .run
+                .step(dt_ns as f64 * 1e-9)
+                .map_err(|e| run.circuit.describe_error(&e))?;
+            run.at_ns = run
+                .at_ns
+                .checked_add(dt_ns)
+                .ok_or_else(|| "analog: transient time overflowed".to_string())?;
+            run.solution = run.circuit.solution(&solved, &config);
+            (run.at_ns, run.solution.clone())
+        };
+
+        let mut blew = false;
+        for (idx, part) in self.flat.parts.iter().enumerate() {
+            if !matches!(&part.engine, Engine::Builtin(e) if e == "fuse") {
+                continue;
             }
-            for (res, disch_ohms) in res_updates {
-                let _ = run.run.set_resistance(res, disch_ohms);
+            if matches!(self.parts[idx].state(), PartState::Switch { on: false }) {
+                continue;
+            }
+            let rating_amps = part
+                .attrs
+                .get("rating")
+                .and_then(|s| analog::parse_current(s))
+                .unwrap_or(0.5);
+            if solution
+                .current(&part.id)
+                .is_some_and(|i| i.abs() > rating_amps)
+            {
+                self.parts[idx].set_control(1000);
+                blew = true;
             }
         }
-        let solved = run
-            .run
-            .step(dt_ns as f64 * 1e-9)
-            .map_err(|e| run.circuit.describe_error(&e))?;
-        run.at_ns = run
-            .at_ns
-            .checked_add(dt_ns)
-            .ok_or_else(|| "analog: transient time overflowed".to_string())?;
-        run.solution = run.circuit.solution(&solved, &config);
-        Ok(run.solution.clone())
+        if blew {
+            self.start_transient(dt_ns)?;
+            if let Some(run) = self.analog_transient.as_mut() {
+                let solved = run
+                    .run
+                    .step(dt_ns as f64 * 1e-9)
+                    .map_err(|e| run.circuit.describe_error(&e))?;
+                run.at_ns = at_ns;
+                run.solution = run.circuit.solution(&solved, &config);
+                return Ok(run.solution.clone());
+            }
+        }
+        Ok(solution)
     }
 
     /// Drop the cached DC solution and any transient history.
@@ -1449,6 +1486,22 @@ impl Board {
             )
         })?;
         Ok((hz, magnitude))
+    }
+
+    /// Run a BOM-tolerance Monte Carlo DC operating point sweep on `part:pin`.
+    pub fn fidelity_monte_carlo(
+        &self,
+        part: &str,
+        pin: &str,
+        runs: usize,
+        tolerance_pct: f64,
+        seed: u64,
+        gaussian: bool,
+    ) -> Result<fidelity::MonteCarloReport, String> {
+        let deck = self.fidelity_deck()?;
+        let net = self.pin_net(part, pin)?;
+        deck.monte_carlo_op(net, runs, tolerance_pct, seed, gaussian)
+            .map_err(|error| error.to_string())
     }
 
     /// The flat net under one named pin.
@@ -3126,6 +3179,48 @@ impl Board {
             self.settle(now);
             return true;
         }
+        let i2c_slave = matches!(
+            &self.flat.parts[index].engine,
+            Engine::Builtin(name) if name == "i2c-slave"
+        );
+        if i2c_slave
+            && let Some(Device::I2c {
+                board,
+                controller,
+                address,
+            }) = self.flat.parts[index].device
+            && let Some(slave) = self
+                .buses
+                .i2c
+                .get_mut(&(board, controller))
+                .and_then(|i2c| i2c.device_as_mut::<crate::bus_parts::ProgrammableI2cSlave>(address))
+            && slave.set_named_control(name, value)
+        {
+            self.clear_analog();
+            self.settle(now);
+            return true;
+        }
+        let spi_slave = matches!(
+            &self.flat.parts[index].engine,
+            Engine::Builtin(name) if name == "spi-slave"
+        );
+        if spi_slave
+            && let Some(Device::Spi {
+                board,
+                controller,
+                chip_select,
+            }) = self.flat.parts[index].device
+            && let Some(slave) = self
+                .buses
+                .spi
+                .get_mut(&(board, controller))
+                .and_then(|spi| spi.device_as_mut::<crate::bus_parts::ProgrammableSpiSlave>(chip_select))
+            && slave.set_named_control(name, value)
+        {
+            self.clear_analog();
+            self.settle(now);
+            return true;
+        }
         if !self.parts[index].set_named_control(name, value) {
             return false;
         }
@@ -3310,6 +3405,48 @@ impl Board {
             &self.trace_initial,
             self.trace.as_ref().map(|_| self.trace_started),
         )
+    }
+
+    /// Compute FFT spectrum and THD on a named analog probe channel.
+    pub fn scope_fft(
+        &self,
+        probe_name: &str,
+        fft_size: usize,
+        hann_window: bool,
+    ) -> Result<crate::spectrum::SpectrumReport, String> {
+        let channels = self.scope();
+        let channel = channels
+            .iter()
+            .find(|c| c.probe.name == probe_name)
+            .ok_or_else(|| format!("no probe named {probe_name:?}"))?;
+        crate::spectrum::analyze_series(&channel.series.volts, fft_size, hann_window)
+    }
+
+    /// Evaluate a waveform math expression (`add`, `sub`, `mul`, `div`, `abs`)
+    /// across two analog probe channels and return the resulting series + stats.
+    pub fn scope_math(
+        &self,
+        left_probe: &str,
+        right_probe: &str,
+        op: crate::spectrum::MathOp,
+    ) -> Result<(Vec<(Tick, f64)>, crate::spectrum::TraceStats), String> {
+        let channels = self.scope();
+        let left = channels
+            .iter()
+            .find(|c| c.probe.name == left_probe)
+            .ok_or_else(|| format!("no probe named {left_probe:?}"))?;
+        let right_samples = if matches!(op, crate::spectrum::MathOp::Abs) && right_probe.is_empty() {
+            &[][..]
+        } else {
+            let right = channels
+                .iter()
+                .find(|c| c.probe.name == right_probe)
+                .ok_or_else(|| format!("no probe named {right_probe:?}"))?;
+            &right.series.volts
+        };
+        let series = crate::spectrum::eval_math_trace(&left.series.volts, right_samples, op);
+        let stats = crate::spectrum::trace_stats(&series);
+        Ok((series, stats))
     }
 
     /// The net transitions the scope and the VCD read: settled edges and

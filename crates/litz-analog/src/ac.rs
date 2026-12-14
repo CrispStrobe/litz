@@ -549,6 +549,60 @@ fn assemble(
                     add_entry(&mut a, n, row, is, gm + gds);
                 }
             }
+            Element::Pmos {
+                drain,
+                gate,
+                source,
+                model,
+            } => {
+                let vsg = node_voltage(dc, source) - node_voltage(dc, gate);
+                let vsd = node_voltage(dc, source) - node_voltage(dc, drain);
+                let m = device::mosfet(vsg, vsd, &model);
+                let id = node_index(drain, n_nodes);
+                let ig = node_index(gate, n_nodes);
+                let is = node_index(source, n_nodes);
+                let gm = Complex::new(m.gm, 0.0);
+                let gds = Complex::new(m.gds, 0.0);
+
+                if let Some(row) = is {
+                    add_entry(&mut a, n, row, is, gm + gds);
+                    add_entry(&mut a, n, row, ig, -gm);
+                    add_entry(&mut a, n, row, id, -gds);
+                }
+                if let Some(row) = id {
+                    add_entry(&mut a, n, row, is, -(gm + gds));
+                    add_entry(&mut a, n, row, ig, gm);
+                    add_entry(&mut a, n, row, id, gds);
+                }
+            }
+            Element::Transformer {
+                p1,
+                p2,
+                s1,
+                s2,
+                ratio,
+            } => {
+                if let Some(branch) = system.branch_of[index] {
+                    let row = system.branch_row(branch);
+                    let r = Complex::new(ratio, 0.0);
+                    if let Some(p1) = node_index(p1, n_nodes) {
+                        a[p1 * n + row] = a[p1 * n + row] + Complex::ONE;
+                        a[row * n + p1] = a[row * n + p1] + Complex::ONE;
+                    }
+                    if let Some(p2) = node_index(p2, n_nodes) {
+                        a[p2 * n + row] = a[p2 * n + row] - Complex::ONE;
+                        a[row * n + p2] = a[row * n + p2] - Complex::ONE;
+                    }
+                    if let Some(s1) = node_index(s1, n_nodes) {
+                        a[s1 * n + row] = a[s1 * n + row] - r;
+                        a[row * n + s1] = a[row * n + s1] - r;
+                    }
+                    if let Some(s2) = node_index(s2, n_nodes) {
+                        a[s2 * n + row] = a[s2 * n + row] + r;
+                        a[row * n + s2] = a[row * n + s2] + r;
+                    }
+                }
+            }
             Element::OpAmp {
                 plus,
                 minus,

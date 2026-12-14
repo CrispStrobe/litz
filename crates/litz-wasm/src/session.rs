@@ -266,6 +266,50 @@ impl Session {
         Ok(serde_json::json!({ "hz": hz, "magnitude": magnitude }).to_string())
     }
 
+    /// Run a BOM-tolerance Monte Carlo DC operating point sweep on `part:pin`.
+    pub(crate) fn fidelity_monte_carlo(&self, request: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            part: String,
+            pin: String,
+            #[serde(default)]
+            runs: Option<usize>,
+            #[serde(default)]
+            tolerance_pct: Option<f64>,
+            #[serde(default)]
+            seed: Option<u64>,
+            #[serde(default)]
+            gaussian: Option<bool>,
+        }
+        let request: Request = serde_json::from_str(request)
+            .map_err(|error| format!("bad Monte Carlo request: {error}"))?;
+        let runs = request.runs.unwrap_or(100);
+        let tolerance_pct = request.tolerance_pct.unwrap_or(5.0);
+        let seed = request.seed.unwrap_or(1);
+        let gaussian = request.gaussian.unwrap_or(true);
+        let report = self.board.borrow().fidelity_monte_carlo(
+            &request.part,
+            &request.pin,
+            runs,
+            tolerance_pct,
+            seed,
+            gaussian,
+        )?;
+        Ok(serde_json::json!({
+            "runs": report.runs,
+            "baseline": report.baseline,
+            "min": report.min,
+            "max": report.max,
+            "mean": report.mean,
+            "stdDev": report.std_dev,
+            "p5": report.p5,
+            "p95": report.p95,
+            "samples": report.samples,
+        })
+        .to_string())
+    }
+
     /// Bind a part to a vendor subcircuit from a library's text.
     pub(crate) fn bind_vendor_model(&mut self, request: &str) -> Result<(), String> {
         #[derive(Deserialize)]
@@ -579,6 +623,89 @@ impl Session {
         }
         out.push_str("]}");
         out
+    }
+
+    /// Compute FFT spectrum and THD on a named analog probe channel.
+    pub(crate) fn scope_fft(&self, request: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            probe: String,
+            #[serde(default)]
+            fft_size: Option<usize>,
+            #[serde(default)]
+            hann_window: Option<bool>,
+        }
+        let request: Request = serde_json::from_str(request)
+            .map_err(|error| format!("bad FFT request: {error}"))?;
+        let fft_size = request.fft_size.unwrap_or(1024);
+        let hann_window = request.hann_window.unwrap_or(true);
+        let report = self
+            .board
+            .borrow()
+            .scope_fft(&request.probe, fft_size, hann_window)?;
+        let bins: Vec<serde_json::Value> = report
+            .bins
+            .iter()
+            .map(|bin| {
+                serde_json::json!({
+                    "hz": bin.hz,
+                    "magVolts": bin.mag_volts,
+                    "magDbv": bin.mag_dbv,
+                    "phaseDeg": bin.phase_deg,
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "sampleRateHz": report.sample_rate_hz,
+            "fftSize": report.fft_size,
+            "dcVolts": report.dc_volts,
+            "rmsVolts": report.rms_volts,
+            "fundamentalHz": report.fundamental_hz,
+            "fundamentalMagDb": report.fundamental_mag_db,
+            "thdPercent": report.thd_percent,
+            "thdDb": report.thd_db,
+            "bins": bins,
+        })
+        .to_string())
+    }
+
+    /// Evaluate a waveform math expression (`add`, `sub`, `mul`, `div`, `abs`)
+    /// across two analog probe channels.
+    pub(crate) fn scope_math(&self, request: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            left: String,
+            #[serde(default)]
+            right: Option<String>,
+            op: String,
+        }
+        let request: Request = serde_json::from_str(request)
+            .map_err(|error| format!("bad math request: {error}"))?;
+        let op = litz_board::MathOp::parse(&request.op)?;
+        let right = request.right.as_deref().unwrap_or("");
+        let (series, stats) = self
+            .board
+            .borrow()
+            .scope_math(&request.left, right, op)?;
+        let samples: Vec<[serde_json::Value; 2]> = series
+            .into_iter()
+            .map(|(tick, volts)| [serde_json::json!(tick), serde_json!(volts)])
+            .collect();
+        Ok(serde_json::json!({
+            "samples": samples,
+            "stats": {
+                "count": stats.count,
+                "min": stats.min,
+                "max": stats.max,
+                "peakToPeak": stats.peak_to_peak,
+                "mean": stats.mean,
+                "rms": stats.rms,
+                "integral": stats.integral,
+            }
+        })
+        .to_string())
     }
 
     pub(crate) fn trace_vcd(&self) -> String {
@@ -1164,6 +1291,58 @@ mod driven {
         let mut s = session(BLINKY);
         s.run(1_000);
         assert_eq!(s.stop_code(), 0, "a budget stop");
+    }
+
+    #[test]
+    fn fidelity_monte_carlo_and_scope_math_work() {
+        const DIVIDER: &str = r#"{
+          "version": 1,
+          "parts": [
+            {"id": "esp", "type": "board-esp32-c3-devkitm-1", "attrs": {}},
+            {"id": "r1", "type": "litz-resistor", "attrs": {"value": "1k"}},
+            {"id": "r2", "type": "litz-resistor", "attrs": {"value": "1k"}}
+          ],
+          "connections": [
+            ["esp:3V3", "r1:1", "", []],
+            ["r1:2", "r2:1", "", []],
+            ["r2:2", "esp:GND.1", "", []]
+          ]
+        }"#;
+        let app = litz_fixture::blinky(16_000_000);
+        let options = BootOptions {
+            analog: true,
+            ..Default::default()
+        };
+        let mut s = Session::with_options(
+            DIVIDER,
+            Images {
+                rom: &[],
+                bootloader: &[],
+                partition_table: &[],
+                app: &app,
+            },
+            &options,
+        )
+        .expect("session");
+        let mc_json = s
+            .fidelity_monte_carlo(
+                r#"{"part":"r1","pin":"2","runs":5,"tolerancePct":5.0,"seed":7}"#,
+            )
+            .expect("monte carlo");
+        assert!(mc_json.contains(r#""runs":5"#), "{mc_json}");
+        assert!(mc_json.contains(r#""baseline":"#), "{mc_json}");
+
+        s.add_probe("vcc", "esp:3V3").expect("vcc probe");
+        s.add_probe("mid", "r1:2").expect("mid probe");
+        s.start_trace();
+        for _ in 0..5 {
+            s.run(50_000);
+        }
+        let math_json = s
+            .scope_math(r#"{"left":"vcc","right":"mid","op":"sub"}"#)
+            .expect("scope math");
+        assert!(math_json.contains(r#""samples":"#), "{math_json}");
+        assert!(math_json.contains(r#""stats":"#), "{math_json}");
     }
 }
 

@@ -390,6 +390,15 @@ impl MosfetModel {
         }
     }
 
+    /// An ideal PMOS with the given positive threshold magnitude `|Vtp|` and `K`.
+    pub const fn pmos(threshold: f64, k: f64) -> Self {
+        Self {
+            threshold,
+            k,
+            lambda: 0.0,
+        }
+    }
+
     fn validate(&self) -> Result<(), &'static str> {
         if !self.threshold.is_finite() {
             return Err("MOSFET threshold must be finite");
@@ -504,6 +513,22 @@ pub enum Element {
         source: Node,
         model: MosfetModel,
     },
+    /// An enhancement-mode PMOS transistor, body tied to source (`Vsg`, `Vsd`).
+    Pmos {
+        drain: Node,
+        gate: Node,
+        source: Node,
+        model: MosfetModel,
+    },
+    /// An ideal galvanically isolated transformer with turns ratio `Np / Ns = ratio`
+    /// (`V[p1] - V[p2] = ratio * (V[s1] - V[s2])`, `I_s = -ratio * I_p`).
+    Transformer {
+        p1: Node,
+        p2: Node,
+        s1: Node,
+        s2: Node,
+        ratio: f64,
+    },
     /// A voltage-mode op-amp with `out = clamp(mid + gain·(plus - minus), rails)`,
     /// where `mid` is the midpoint of the two rails. A follower still tracks its
     /// input; the midpoint only sets where an unforced output rests, which is
@@ -517,15 +542,15 @@ pub enum Element {
 }
 
 impl Element {
-    fn nodes(&self) -> ([Node; 3], usize) {
+    fn nodes(&self) -> ([Node; 4], usize) {
         match *self {
             Self::Resistor { a, b, .. }
             | Self::Capacitor { a, b, .. }
-            | Self::Inductor { a, b, .. } => ([a, b, 0], 2),
+            | Self::Inductor { a, b, .. } => ([a, b, 0, 0], 2),
             Self::VoltageSource { p, n, .. }
             | Self::AcVoltageSource { p, n, .. }
-            | Self::CurrentSource { p, n, .. } => ([p, n, 0], 2),
-            Self::Diode { anode, cathode, .. } => ([anode, cathode, 0], 2),
+            | Self::CurrentSource { p, n, .. } => ([p, n, 0, 0], 2),
+            Self::Diode { anode, cathode, .. } => ([anode, cathode, 0, 0], 2),
             Self::Bjt {
                 collector,
                 base,
@@ -537,16 +562,25 @@ impl Element {
                 base,
                 emitter,
                 ..
-            } => ([collector, base, emitter], 3),
+            } => ([collector, base, emitter, 0], 3),
             Self::Mosfet {
                 drain,
                 gate,
                 source,
                 ..
-            } => ([drain, gate, source], 3),
+            }
+            | Self::Pmos {
+                drain,
+                gate,
+                source,
+                ..
+            } => ([drain, gate, source, 0], 3),
+            Self::Transformer {
+                p1, p2, s1, s2, ..
+            } => ([p1, p2, s1, s2], 4),
             Self::OpAmp {
                 plus, minus, out, ..
-            } => ([plus, minus, out], 3),
+            } => ([plus, minus, out, 0], 3),
         }
     }
 
@@ -601,7 +635,14 @@ impl Element {
             }
             Self::Diode { model, .. } => model.validate().map_err(bad)?,
             Self::Bjt { model, .. } | Self::Pnp { model, .. } => model.validate().map_err(bad)?,
-            Self::Mosfet { model, .. } => model.validate().map_err(bad)?,
+            Self::Mosfet { model, .. } | Self::Pmos { model, .. } => {
+                model.validate().map_err(bad)?
+            }
+            Self::Transformer { ratio, .. } => {
+                if !positive_finite(ratio) {
+                    return Err(bad("transformer ratio must be positive and finite"));
+                }
+            }
             Self::OpAmp { model, .. } => model.validate().map_err(bad)?,
         }
         Ok(())
@@ -614,6 +655,7 @@ impl Element {
             Self::VoltageSource { .. }
                 | Self::AcVoltageSource { .. }
                 | Self::Inductor { .. }
+                | Self::Transformer { .. }
                 | Self::OpAmp { .. }
         )
     }
@@ -622,7 +664,10 @@ impl Element {
     fn has_transient_branch(&self) -> bool {
         matches!(
             self,
-            Self::VoltageSource { .. } | Self::AcVoltageSource { .. } | Self::OpAmp { .. }
+            Self::VoltageSource { .. }
+                | Self::AcVoltageSource { .. }
+                | Self::Transformer { .. }
+                | Self::OpAmp { .. }
         )
     }
 }

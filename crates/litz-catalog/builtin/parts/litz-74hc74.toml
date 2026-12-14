@@ -1,0 +1,66 @@
+[part]
+id = "litz-74hc74"
+name = "74HC74"
+version = "1.0.0"
+description = "Dual D-type positive-edge-triggered flip-flop with preset and clear"
+license = "MIT"
+
+[pins.1CLR]
+kind = "digital-in"
+number = 1
+
+[pins.1D]
+kind = "digital-in"
+number = 2
+
+[pins.1CLK]
+kind = "digital-in"
+number = 3
+
+[pins.1PRE]
+kind = "digital-in"
+number = 4
+
+[pins.1Q]
+kind = "digital-out"
+number = 5
+
+[pins.1QN]
+kind = "digital-out"
+number = 6
+
+[pins.GND]
+kind = "ground"
+number = 7
+
+[pins.2QN]
+kind = "digital-out"
+number = 8
+
+[pins.2Q]
+kind = "digital-out"
+number = 9
+
+[pins.2PRE]
+kind = "digital-in"
+number = 10
+
+[pins.2CLK]
+kind = "digital-in"
+number = 11
+
+[pins.2D]
+kind = "digital-in"
+number = 12
+
+[pins.2CLR]
+kind = "digital-in"
+number = 13
+
+[pins.VCC]
+kind = "power"
+number = 14
+
+[simulation]
+backend = "builtin"
+engine = "74hc74"

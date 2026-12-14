@@ -1,0 +1,27 @@
+[part]
+id = "litz-7805"
+name = "7805 voltage regulator"
+version = "1.0.0"
+description = "5V fixed positive linear voltage regulator"
+license = "MIT"
+
+[pins.VI]
+kind = "power"
+label = "input"
+
+[pins.GND]
+kind = "ground"
+label = "ground"
+
+[pins.VO]
+kind = "power"
+label = "output"
+
+[attrs.variant]
+type = "enum"
+values = ["7805", "7812", "7905", "LM317", "AMS1117-3.3"]
+default = "7805"
+
+[simulation]
+backend = "builtin"
+engine = "voltage-regulator"

@@ -87,6 +87,9 @@ pub(crate) fn build_with_controls(
                         "sh1106" => Box::new(crate::bus_parts::Sh1106::new()),
                         "mcp23017" => Box::new(crate::bus_parts::Mcp23017::new()),
                         "tca9548a" => Box::new(crate::bus_parts::Tca9548a::new()),
+                        "i2c-slave" => Box::new(crate::bus_parts::ProgrammableI2cSlave::from_attrs(
+                            &part.attrs,
+                        )),
                         "tpa2016" => {
                             let control = controls.tpa(&part.id).unwrap_or_else(|| {
                                 std::sync::Arc::new(std::sync::Mutex::new(
@@ -140,6 +143,9 @@ pub(crate) fn build_with_controls(
                         "max7219" => Box::new(crate::protocol_displays::Max7219::from_part(part)),
                         "pcd8544" => Box::new(crate::protocol_displays::Pcd8544::from_part(part)),
                         "xpt2046" => Box::new(crate::touch::Xpt2046::new()),
+                        "spi-slave" => Box::new(crate::bus_parts::ProgrammableSpiSlave::from_attrs(
+                            &part.attrs,
+                        )),
                         other => {
                             return Err(BuildError::Message(format!(
                                 "part {:?} is on spi{controller} chip select GPIO{chip_select}, but engine {other:?} is not an SPI device",

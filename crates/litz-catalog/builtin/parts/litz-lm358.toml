@@ -1,0 +1,42 @@
+[part]
+id = "litz-lm358"
+name = "LM358 dual op-amp"
+version = "1.0.0"
+description = "Dual general-purpose operational amplifier"
+license = "MIT"
+
+[pins.VOUTA]
+kind = "analog-out"
+label = "OUT1"
+
+[pins."VINA-"]
+kind = "analog-in"
+label = "IN1-"
+
+[pins."VINA+"]
+kind = "analog-in"
+label = "IN1+"
+
+[pins.VSS]
+kind = "ground"
+label = "GND"
+
+[pins."VINB+"]
+kind = "analog-in"
+label = "IN2+"
+
+[pins."VINB-"]
+kind = "analog-in"
+label = "IN2-"
+
+[pins.VOUTB]
+kind = "analog-out"
+label = "OUT2"
+
+[pins.VDD]
+kind = "power"
+label = "VCC"
+
+[simulation]
+backend = "builtin"
+engine = "mcp6002"
