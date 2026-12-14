@@ -691,7 +691,7 @@ impl Session {
             .scope_math(&request.left, right, op)?;
         let samples: Vec<[serde_json::Value; 2]> = series
             .into_iter()
-            .map(|(tick, volts)| [serde_json::json!(tick), serde_json!(volts)])
+            .map(|(tick, volts)| [serde_json::json!(tick), serde_json::json!(volts)])
             .collect();
         Ok(serde_json::json!({
             "samples": samples,
