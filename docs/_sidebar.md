@@ -21,7 +21,13 @@
 - [Architecture](architecture.md)
 - [File formats](formats.md)
 
+- **API Reference (External)**
+- [Rust API (docs.rs)](https://docs.rs/litz)
+- [JS / TS API (jsdocs.io)](https://www.jsdocs.io/package/@litz-sim/litz)
+
 - **Project**
+- [Web Editor](https://editor.litzsim.top/)
+- [EasyEDA Pro](https://github.com/Litz-Sim/litz-easyeda)
 - [Homepage](https://litzsim.top/)
 - [GitHub](https://github.com/Litz-Sim/litz)
 - [crates.io](https://crates.io/crates/litz)

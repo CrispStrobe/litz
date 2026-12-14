@@ -1,5 +1,7 @@
 # Using Litz from Rust
 
+> **API Reference**: Auto-generated Rust crate documentation is hosted on [docs.rs/litz](https://docs.rs/litz) and [docs.rs/litz-engine](https://docs.rs/litz-engine).
+
 Litz is a Rust workspace before it is a CLI or a JavaScript package. The same crates that boot `examples/blinky` in the terminal can be linked into a test harness, an editor, a service or another simulator. This page covers the two entry points (an in-memory boot and a project runner) and the extension points for parts and chips. The JavaScript equivalent is in the [JavaScript reference](javascript.md).
 
 ## Which crate
@@ -33,7 +35,7 @@ A host that only needs to run a circuit usually depends on `litz-engine`; `litz_
 
 ```toml
 [dependencies]
-litz-engine = "0.13"
+litz-engine = "0.17"
 ```
 
 The version tracks the workspace. The `0.x` line makes no compatibility promise between minor versions.

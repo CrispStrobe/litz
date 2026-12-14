@@ -28,9 +28,13 @@ litz test examples/blinky
 | [Architecture](architecture.md) | How the crates fit together |
 | [File formats](formats.md) | `diagram.json`, `litz.toml`, `litz.lock`, probes, decoders and outputs |
 
-## Source and releases
+## Source, API references and releases
 
 - [Homepage](https://litzsim.top/)
+- [Web Breadboard Editor](https://editor.litzsim.top/)
+- [EasyEDA Pro Extension](https://github.com/Litz-Sim/litz-easyeda)
+- [Rust API Reference (docs.rs)](https://docs.rs/litz)
+- [JS / TS API Reference (jsdocs.io)](https://www.jsdocs.io/package/@litz-sim/litz)
 - [GitHub](https://github.com/Litz-Sim/litz)
 - [crates.io](https://crates.io/crates/litz)
 - [npm](https://www.npmjs.com/package/@litz-sim/litz)
