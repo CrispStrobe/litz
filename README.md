@@ -5,119 +5,98 @@
 [![docs.rs](https://docs.rs/litz/badge.svg)](https://docs.rs/litz)
 [![npm](https://img.shields.io/npm/v/@litz-sim/litz.svg)](https://www.npmjs.com/package/@litz-sim/litz)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](#license)
+[![Try online](https://img.shields.io/badge/Editor-editor.litzsim.top-10b981.svg)](https://editor.litzsim.top)
 
-**Litz is a deterministic electronics and firmware simulator.**
+**Litz runs real firmware against a deterministic virtual circuit.**
 
-Describe a circuit in `diagram.json`, attach firmware in `litz.toml`, and run the same project from the command line, Rust, or JavaScript/WebAssembly. Litz simulates the MCU, buses, parts, digital nets, analog circuits, radios and displays in one deterministic runtime.
+Describe the board and its wiring in `diagram.json`, name the firmware in `litz.toml`, and run the project from the CLI, Rust, or JavaScript/WebAssembly. Litz simulates the MCU, GPIO, buses, parts, digital nets, analog circuits, radios and displays on one simulated timeline.
 
-It has two analog backends over the same circuit:
+For analog work, Litz has two backends over the same circuit:
 
 - **MNA** for fast DC, transient, mixed-signal and audio simulation.
-- **SPICE** for vendor models and higher-fidelity analyses such as AC, transient, noise and distortion.
+- **SPICE** for vendor models and higher-fidelity analyses such as AC, noise and distortion.
 
-Try Litz in the browser at **[editor.litzsim.top](https://editor.litzsim.top)**.
+[Open the browser editor](https://editor.litzsim.top) or start with the example below.
 
 [![Litz Breadboard Editor](docs/_assets/editor-demo.gif)](https://editor.litzsim.top)
 
 ## Quick start
 
-The repository includes a complete project that needs no external firmware toolchain:
+The repository includes a complete project with a small hand-assembled firmware image. It needs no ESP-IDF, AVR or RISC-V toolchain.
 
 ```sh
 cargo install --path crates/litz-cli
 litz test examples/blinky
 ```
 
-You should see the blinky test pass. To stream the simulated serial output:
+Run the firmware and stream its simulated serial output:
 
 ```sh
 litz run examples/blinky
 ```
 
-To validate the circuit without booting firmware:
+Validate the circuit without booting the firmware:
 
 ```sh
 litz check examples/blinky
 ```
 
-`run` uses simulated time. A firmware that loops forever reaches the time limit and exits with code `42`; that is different from a simulator fault. The [getting started guide](docs/getting-started.md) explains the project files and the first run in detail.
+`run` stops at a simulated time limit if the firmware keeps looping. In that case it exits with code `42`; a simulator fault exits with code `1`. See the [getting started guide](docs/getting-started.md) for the project files and the first test.
 
-## What Litz simulates
+## Who uses Litz?
 
-- **MCUs:** ESP32 family, AVR, RP2040, RP2350, STC89C52RC and CH32V003, behind one chip interface.
-- **Circuits:** digital nets, power rails, GPIO contention, multi-board wiring and onboard board schematics.
-- **Parts:** LEDs, displays, buttons, sensors, storage, motor drivers, relays, audio parts, analog components and bus devices.
-- **Buses:** I2C, SPI and UART as simulated transactions connected to the pins and parts in the diagram.
-- **Analog:** resistors, capacitors, inductors, diodes, zeners, BJTs, MOSFETs, op-amps, regulators, converters, ADCs, DACs and PWM.
-- **Connectivity:** Wi-Fi, TCP/UDP, BLE, IEEE 802.15.4, nRF24L01 and SX1276 models.
-- **Observation:** serial output, part state, probes, VCD, scope CSV, sigrok captures, protocol decoders, screenshots, audio WAV and pcap traces.
-- **Automation:** assertions in `litz.toml`, YAML scenarios, JSON/JUnit reports, coverage, GDB and CI integration.
-- **Extensions:** custom parts and MCU boards as sandboxed WebAssembly components.
+- **Firmware developers** test GPIO, buses, peripherals, displays and storage before hardware is available.
+- **Circuit developers** connect firmware to LEDs, sensors, power stages, audio paths and analog components.
+- **Test and CI engineers** run repeatable assertions and export serial, VCD, scope, pcap, audio and JUnit artifacts.
+- **Rust and Web developers** embed the same engine natively or in a browser through WebAssembly.
+- **Extension authors** add simulated parts and MCU boards as sandboxed WebAssembly components.
 
-## Choose an interface
+## What it covers
 
-| You want to… | Use |
+### Firmware and boards
+
+Litz boots application images on supported ESP32, AVR, RP2040, RP2350, STC89C52RC and CH32V003 boards through a common chip interface. A diagram can contain more than one board; each board keeps its own firmware, buses and power state, while wires between boards remain ordinary circuit nets.
+
+### Circuit and analog simulation
+
+The built-in catalog includes passive components, LEDs, displays, buttons, sensors, storage, motor drivers, relays, audio parts, analog devices and bus peripherals. I2C, SPI and UART devices are connected through the same pins that probes observe.
+
+The fast analog path models resistors, capacitors, inductors, diodes, zeners, BJTs, MOSFETs, op-amps, regulators, converters, ADCs, DACs and PWM. It also drives the board's audio graph at 48 kHz.
+
+### Verification and observation
+
+Tests can assert on console output, part state, pin levels and timed scenarios. During a run, Litz can record:
+
+- VCD and scope CSV traces;
+- sigrok sessions for PulseView;
+- UART, I2C and SPI decodes;
+- display screenshots;
+- mono or stereo 48 kHz WAV audio;
+- Wi-Fi, Ethernet and radio pcap captures;
+- instruction coverage and GDB debug sessions.
+
+## Choosing the analog backend
+
+| Need | Backend or command |
 |---|---|
-| Run or test a circuit from a terminal or CI | [`litz-cli`](crates/litz-cli) |
-| Embed the simulator in a Rust application | [`litz-engine`](crates/litz-engine) and [`litz-board`](crates/litz-board) |
-| Run it in Node.js or a browser | [`@litz-sim/litz`](js/) |
-| Analyze a standalone SPICE deck | `litz spice DECK.cir` |
-| Inspect a vendor model library | `litz model LIBRARY.lib` |
-| Build a custom simulated part or board | WebAssembly component contracts and [`litz catalog`](docs/parts.md) |
-| Use the simulator through an AI tool | [`litz mcp`](docs/mcp.md) |
-
-## Command line
-
-Install the published CLI:
-
-```sh
-cargo install litz-cli
-```
-
-Or build it from this checkout:
-
-```sh
-cargo install --path crates/litz-cli
-```
-
-The commands most projects need are:
-
-```sh
-litz check PROJECT              # validate diagram.json
-litz run PROJECT                # boot firmware and stream serial output
-litz test PROJECT               # run assertions from litz.toml
-litz test PROJECT --scenario scenario.yaml
-litz build PROJECT              # run litz.build.toml
-litz spice filter.cir           # run a SPICE deck operating point
-litz model vendor.lib           # list models and subcircuits
-```
-
-Useful run and test outputs include:
-
-```sh
-litz run PROJECT --analog
-litz run PROJECT --probe led1:A --scope scope.csv
-litz run PROJECT --vcd trace.vcd --wav audio.wav
-litz test PROJECT --json --junit report.xml
-```
-
-The full command and option reference is in [`docs/cli.md`](docs/cli.md).
-
-## Two analog backends
-
-Both backends start from the circuit that Litz builds from the diagram. They serve different workloads.
+| Run firmware with analog feedback | `litz run PROJECT --analog` or `[sim] analog = true` |
+| Read ADC/DAC, GPIO voltage, regulator or audio behavior | Fast MNA (`litz-analog`) |
+| Run a standalone SPICE deck | `litz spice DECK.cir` |
+| Inspect a vendor library | `litz model LIBRARY.lib` |
+| Use a vendor `.subckt` inside a board | SPICE part manifest and the board fidelity deck |
+| Export the current board as SPICE | `Board::fidelity_deck()` or `session.fidelityDeck()` |
 
 ### Fast MNA
 
-The `litz-analog` crate provides a deterministic modified nodal analysis solver. The board runtime uses it for:
+`litz-analog` is the repeated-solve path used by the board runtime. It provides deterministic DC operating points and backward-Euler transient steps for reactive components. The runtime uses it for analog pin reads, ADC and DAC coupling, PWM averages, regulator behavior, audio capture and analog part state.
 
-- DC operating points and per-pin voltage/current reads;
-- ADC and DAC coupling, PWM averages and power rails;
-- capacitors and inductors with backward-Euler transient steps;
-- analog part state such as LEDs, regulators and sensors;
-- the 48 kHz audio graph.
+Enable it for one run:
 
-Enable it for a CLI run with `--analog`, or in `litz.toml`:
+```sh
+litz run examples/pot --analog
+```
+
+Or in `litz.toml`:
 
 ```toml
 [sim]
@@ -126,9 +105,9 @@ analog = true
 
 ### SPICE fidelity
 
-The `litz-spice` crate is a pure-Rust SPICE3-compatible engine built on Dune. It supports operating point, AC, transient, DC sweep, pole-zero, noise, sensitivity and distortion analyses. Its front end also handles common PSpice vendor syntax, `.lib` sections, `.subckt` models and encrypted-model diagnostics.
+`litz-spice` is a pure-Rust SPICE3-compatible engine built on Dune. It supports operating point, AC, transient, DC sweep, pole-zero, noise, sensitivity and distortion analyses. Its front end normalizes common PSpice syntax, reads `.lib` sections and `.subckt` definitions, and reports encrypted vendor blocks with their source line.
 
-Run a deck independently of a board:
+Run a deck without a Litz board:
 
 ```sh
 litz spice filters/rc.cir
@@ -136,7 +115,7 @@ litz spice filters/rc.cir --json
 litz model vendor/opa1641.lib
 ```
 
-A board can bind a vendor subcircuit to a catalog part. The fidelity deck is generated from the board's current circuit, so it keeps the same nets, chip drives, sensor values and regulator state:
+A board fidelity deck starts from the circuit already built for Litz. It keeps the current net names, chip drives, sensor values, PWM averages and regulator state. A vendor subcircuit can replace a part's built-in model:
 
 ```toml
 [simulation]
@@ -152,18 +131,83 @@ VEE = "V-"
 OUT = "OUT"
 ```
 
-The board API exposes `fidelity_deck`, `fidelity_op`, `fidelity_node_voltage` and `fidelity_ac`. The JavaScript session exposes `fidelityDeck()`, `fidelityOp()`, `fidelityAc()` and `bindVendorModel()`.
+The Rust board API exposes `fidelity_deck`, `fidelity_op`, `fidelity_node_voltage` and `fidelity_ac`. The JavaScript session exposes `fidelityDeck()`, `fidelityOp()`, `fidelityAc()` and `bindVendorModel()`.
 
-See [architecture.md](docs/architecture.md) for the relationship between the two solvers and [formats.md](docs/formats.md) for SPICE part manifests.
+See [Architecture](docs/architecture.md) for how the two solvers relate and [File formats](docs/formats.md) for SPICE manifests.
 
-## Project format
+## Common workflows
 
-A Litz project is a directory:
+### Run a firmware project
+
+```sh
+litz run PROJECT
+```
+
+The runner boots every development board in the diagram and streams the merged serial output. Add `--analog`, `--vcd`, `--probe`, `--scope`, `--wav`, `--screenshot` or `--gdb` when you need more visibility.
+
+### Test a circuit in CI
+
+```sh
+litz test PROJECT
+litz test PROJECT --json --junit report.xml
+litz test PROJECT --scenario scenario.yaml
+```
+
+Assertions live in `litz.toml`. A scenario can drive serial input, buttons, controls, touch and timed pin expectations. The same command works locally and in CI; `action.yml` provides a GitHub Actions wrapper.
+
+### Build firmware as part of a test
+
+Put ordered shell steps in `litz.build.toml`, then run:
+
+```sh
+litz build PROJECT
+litz test PROJECT --build
+```
+
+The build recipe is documented in [Building firmware](docs/build.md).
+
+### Use the JavaScript package
+
+```sh
+npm install @litz-sim/litz
+```
+
+```js
+import { readFile } from "node:fs/promises";
+import { loadLitz } from "@litz-sim/litz";
+
+const litz = await loadLitz();
+const session = litz.createSession({
+  diagram: await readFile("diagram.json", "utf8"),
+  app: new Uint8Array(await readFile("firmware.bin")),
+});
+
+session.advance(500);                 // simulated milliseconds
+process.stdout.write(session.serial.take());
+session.close();
+```
+
+The session also exposes parts, controls, displays, probes, protocol decoders, VCD, audio capture, analog voltage/current reads and SPICE fidelity operations. See the [JavaScript reference](docs/javascript.md) and [`js/README.md`](js/README.md).
+
+### Add a custom part or board
+
+Create a starter manifest with the CLI:
+
+```sh
+litz catalog new my-part
+litz catalog new board my-board
+```
+
+Custom parts and MCU boards are sandboxed WebAssembly components using the `litz:part` and `litz:mcu` contracts. Read [Parts and boards](docs/parts.md), [Writing a chip](docs/chips.md) and the component examples under [`examples/`](examples/).
+
+## Project structure
+
+A project is a directory with a circuit, a run manifest and optional firmware or catalog files:
 
 ```text
 my-project/
 ├── diagram.json       # parts and connections
-├── litz.toml          # firmware image and tests
+├── litz.toml          # firmware image and test assertions
 ├── firmware/          # application, bootloader and partition images
 ├── parts/             # optional project-specific parts
 ├── boards/            # optional project-specific boards
@@ -171,7 +215,7 @@ my-project/
 └── litz.lock          # reproducibility lock file
 ```
 
-A minimal `litz.toml` looks like this:
+Minimal `litz.toml`:
 
 ```toml
 [project]
@@ -188,11 +232,23 @@ expect = "litz: blinky"
 expect_state = "led1:on"
 ```
 
-The file format reference covers `diagram.json`, manifests, firmware images, tests, scenarios, probes and lock files: [`docs/formats.md`](docs/formats.md).
+The complete format is documented in [`docs/formats.md`](docs/formats.md).
 
-## Rust
+## Integrate Litz
 
-`litz-engine` is the embeddable project runner. For a lower-level integration, `litz-board` owns the circuit and `Chip` is the backend boundary.
+### CLI
+
+The CLI is the best starting point for local runs and CI:
+
+```sh
+cargo install litz-cli
+```
+
+Main commands are `run`, `test`, `check`, `build`, `catalog`, `spice`, `model`, `board check`, `editor`, `serve` and `mcp`. See the [CLI reference](docs/cli.md) for every option and exit code.
+
+### Rust
+
+`litz-engine` is the embeddable project runner. `litz-board` provides the lower-level circuit runtime and chip boundary.
 
 ```sh
 cargo add litz-engine
@@ -216,58 +272,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Read the [Rust reference](docs/rust.md) for project execution, probes, custom parts, custom chips and board APIs.
+See the [Rust reference](docs/rust.md) for probes, project execution, custom parts, custom chips and board APIs.
 
-## JavaScript and WebAssembly
+### JavaScript / WebAssembly
 
-Install the package:
+The npm package contains the browser-capable WebAssembly engine and a small JavaScript wrapper. It has no DOM dependency and advances only when the host calls `run` or `advance`.
 
-```sh
-npm install @litz-sim/litz
-```
+See [`js/README.md`](js/README.md) for the session API, firmware image options and jco-based custom components.
 
-A session runs entirely through the exported WebAssembly module:
+### MCP
 
-```js
-import { readFile } from "node:fs/promises";
-import { loadLitz } from "@litz-sim/litz";
+`litz mcp` serves the Model Context Protocol over stdio. The [MCP guide](docs/mcp.md) describes the tools and project operations it exposes.
 
-const litz = await loadLitz();
-const session = litz.createSession({
-  diagram: await readFile("diagram.json", "utf8"),
-  app: new Uint8Array(await readFile("firmware.bin")),
-});
+## What Litz is not
 
-session.advance(500);                 // simulated milliseconds
-process.stdout.write(session.serial.take());
-session.close();
-```
+Litz is a deterministic system simulator, not a real-time hardware benchmark. Its analog models describe the components and analyses implemented by the catalog and SPICE engine; they do not replace a full transistor-level IC simulator or guarantee that an unmodelled part behaves like its physical counterpart.
 
-The session API includes serial, part state, controls, displays, probes, protocol decoders, VCD, audio capture, analog voltage/current reads and SPICE fidelity operations. See the [JavaScript reference](docs/javascript.md) or the package guide in [`js/README.md`](js/README.md).
+Encrypted vendor SPICE libraries cannot be read by an open simulator. Litz reports the encrypted block and line instead of pretending to load it; use a plain-text model when one is available.
 
-## Custom parts and boards
+## Examples
 
-Parts and MCU boards can be supplied as WebAssembly components. They run without WASI and communicate through the `litz:part` and `litz:mcu` contracts. Native runs use the sandboxed component host; browser sessions use jco-transpiled modules.
+The [`examples/`](examples/) directory contains projects for:
 
-Start with:
+- GPIO and serial basics: `blinky`, `button`, `echo`, `pot`;
+- multiple boards and custom WebAssembly parts: `two-boards`, `rv32`, `sn76489`, `ym2610`;
+- AVR and Raspberry Pi Pico firmware: `uno-blink`, `pico-blink`, `pico-c-i2c`;
+- MicroPython and CircuitPython: `micropython-*`, `mp-*`, `circuitpython`;
+- Wi-Fi, analog and sensor workflows.
 
-```sh
-litz catalog new my-part
-litz catalog new board my-board
-```
-
-Then read [Parts and boards](docs/parts.md), [Writing a chip](docs/chips.md) and the component examples under [`examples/`](examples/).
-
-## Repository guide
-
-| Path | Contents |
-|---|---|
-| [`crates/`](crates/) | Rust workspace: engine, CLI, board runtime, catalog, chip backends, analog solver, SPICE engine and WebAssembly bindings |
-| [`examples/`](examples/) | Complete projects for blinky, buttons, potentiometers, multiple boards, AVR, RP2040, MicroPython, CircuitPython and custom parts |
-| [`docs/`](docs/) | User guides and reference documentation |
-| [`js/`](js/) | JavaScript package, type declarations, WebAssembly module and tests |
-| [`tools/`](tools/) | Firmware and ROM download helpers |
-| [`action.yml`](action.yml) | GitHub Actions composite action for running Litz tests in CI |
+Run the examples with `litz test examples/NAME` after installing the CLI. The full list and prerequisites are in [`examples/README.md`](examples/README.md).
 
 ## Documentation
 
