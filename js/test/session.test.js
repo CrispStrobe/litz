@@ -108,6 +108,35 @@ describe("a session", () => {
     }
   });
 
+  test("hands over console bytes that are not text", async () => {
+    // ldi r16, 8 ; sts UCSR0B, r16 (transmitter on) ; then for each byte
+    // wait for UDRE0 and store it in UDR0 ; rjmp .
+    const sent = [0x00, 0xff, 0x80, 0x41, 0xc3];
+    const words = [0xe008, 0x9300, 0x00c1];
+    for (const byte of sent) {
+      words.push(0x9110, 0x00c0, 0xff15, 0xcffc); // lds r17 ; sbrs r17, 5 ; rjmp .-8
+      words.push(0xe000 | ((byte & 0xf0) << 4) | (byte & 0x0f), 0x9300, 0x00c6);
+    }
+    words.push(0xcfff);
+    const session = litz.createSession({
+      diagram: JSON.stringify({
+        version: 1,
+        parts: [{ type: "board-arduino-uno", id: "uno" }],
+        connections: [],
+      }),
+      app: new Uint8Array(new Uint16Array(words).buffer),
+    });
+    try {
+      session.advance(5);
+      assert.deepEqual([...session.serial.takeBytes()], sent);
+      assert.equal(session.serial.takeBytes().length, 0, "the console was drained");
+      // Each board keeps a console of its own beside the merged one.
+      assert.deepEqual([...session.serial.takeBoardBytes("uno")], sent);
+    } finally {
+      session.close();
+    }
+  });
+
   test("exports the circuit as a SPICE deck", async () => {
     const session = await blinky(litz);
     try {

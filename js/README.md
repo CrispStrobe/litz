@@ -45,6 +45,7 @@ litz.close();
 | `fault` | getter | The backend's trap text, or `null`. |
 | `heap()` | method | The firmware's free heap in bytes, or `null` when it cannot be asked. |
 | `serial.take()` | method | Drain the console since the last call; returns UTF-8 text. |
+| `serial.takeBytes()` | method | Drain the console since the last call; returns the bytes as sent, for firmware that prints binary data. |
 | `serial.write(data)` | method | Deliver a string or bytes to the board's UART0 receiver. |
 | `trace.start()` | method | Begin recording net transitions. |
 | `trace.transitions` | getter | Number of transitions recorded so far. |

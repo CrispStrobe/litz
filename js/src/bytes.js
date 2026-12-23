@@ -36,9 +36,9 @@ export function fromHex(text) {
   return out;
 }
 
-export function decodeChunks(chunks) {
-  if (chunks.length === 0) return "";
-  if (chunks.length === 1) return DECODER.decode(chunks[0]);
+export function joinChunks(chunks) {
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0];
   const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const joined = new Uint8Array(total);
   let at = 0;
@@ -46,7 +46,11 @@ export function decodeChunks(chunks) {
     joined.set(chunk, at);
     at += chunk.length;
   }
-  return DECODER.decode(joined);
+  return joined;
+}
+
+export function decodeChunks(chunks) {
+  return DECODER.decode(joinChunks(chunks));
 }
 
 export async function toBytes(source) {

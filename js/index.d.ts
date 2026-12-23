@@ -236,8 +236,12 @@ export interface Display {
 export interface Serial {
   /** Drain what the boards printed since the last call, merged in board order. */
   take(): string;
+  /** Like `take()`, but the bytes as they were sent, for a binary protocol. */
+  takeBytes(): Uint8Array;
   /** Drain one board's console, by list index or board id. */
   takeBoard(board: number | string): string;
+  /** Like `takeBoard()`, but the bytes as they were sent. */
+  takeBoardBytes(board: number | string): Uint8Array;
   /** Deliver bytes to the first board's UART0 receiver. */
   write(data: string | Uint8Array | ArrayBuffer | ArrayBufferView): void;
   /** Deliver bytes to one board's UART0 receiver. */

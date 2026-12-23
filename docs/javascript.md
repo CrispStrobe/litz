@@ -283,6 +283,8 @@ Calls `close()`. It allows `using session = litz.createSession(...)` on runtimes
 | `take` | `() => string` | Drains the console since the last call and decodes it as UTF-8. Returns `""` when nothing is buffered. |
 | `write` | `(data: string \| Uint8Array \| ArrayBuffer \| ArrayBufferView) => void` | Delivers bytes to the first board's UART0 receiver. A string is encoded as UTF-8. Empty input is a no-op. A module refusal throws `LitzError`. |
 | `takeBoard` | `(board: number \| string) => string` | Drains one board's console. |
+| `takeBytes` | `() => Uint8Array` | Like `take`, but returns the bytes as they were sent, for firmware that prints binary data. |
+| `takeBoardBytes` | `(board: number \| string) => Uint8Array` | Like `takeBoard`, but returns bytes. |
 | `writeBoard` | `(board: number \| string, data: string \| Uint8Array \| ArrayBuffer \| ArrayBufferView) => void` | Delivers bytes to one board's UART0 receiver. |
 
 `take` merges the boards' consoles in board order; `takeBoard` removes only one board's bytes. Both read in 64 KiB chunks until the module reports a short or empty chunk, so large bursts are returned whole. The 1 MiB cap is inside the module and applies to output the host has not drained yet.

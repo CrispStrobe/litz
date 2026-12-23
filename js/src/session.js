@@ -8,7 +8,7 @@ import {
   STATE_CODES,
   STOPS,
 } from "./constants.js";
-import { bytesOf, decodeChunks, hold } from "./bytes.js";
+import { bytesOf, decodeChunks, hold, joinChunks } from "./bytes.js";
 import { LitzError } from "./errors.js";
 
 /** One running board. */
@@ -28,8 +28,10 @@ export class Session {
 
     const session = this;
     this.#serial = {
-      take: () => session.#takeSerial(),
-      takeBoard: (board) => session.#takeBoardSerial(board),
+      take: () => decodeChunks(session.#takeSerial()),
+      takeBytes: () => joinChunks(session.#takeSerial()),
+      takeBoard: (board) => decodeChunks(session.#takeBoardSerial(board)),
+      takeBoardBytes: (board) => joinChunks(session.#takeBoardSerial(board)),
       write: (data) => session.#writeSerial(data),
       writeBoard: (board, data) => session.#writeBoardSerial(board, data),
     };
@@ -896,7 +898,7 @@ export class Session {
       chunks.push(this.#io.copyOut(written));
       if (written < cap.len) break;
     }
-    return decodeChunks(chunks);
+    return chunks;
   }
 
   #writeBoardSerial(board, data) {
@@ -923,7 +925,7 @@ export class Session {
       chunks.push(this.#io.copyOut(written));
       if (written < cap.len) break;
     }
-    return decodeChunks(chunks);
+    return chunks;
   }
 
   #writeSerial(data) {
