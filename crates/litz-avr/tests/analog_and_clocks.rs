@@ -93,7 +93,7 @@ fn every_mega_timer_with_a_clock_pin_counts_it() {
         p.write(ddr, 1 << clock.bit);
         p.write(tccrb, 0x07);
         p.write(latch, 1 << clock.bit);
-        assert_eq!(p.timer(usize::from(index)).count, 1, "T{index}");
+        assert_eq!(p.read(spec.regs.count), 1, "T{index}");
     }
 }
 
