@@ -1,11 +1,17 @@
-# Litz
+# Litz (CrispStrobe fork)
 
-[![CI](https://github.com/Litz-Sim/litz/actions/workflows/ci.yml/badge.svg)](https://github.com/Litz-Sim/litz/actions/workflows/ci.yml)
+[![CI](https://github.com/CrispStrobe/litz/actions/workflows/ci.yml/badge.svg)](https://github.com/CrispStrobe/litz/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/litz.svg)](https://crates.io/crates/litz)
 [![docs.rs](https://docs.rs/litz/badge.svg)](https://docs.rs/litz)
 [![npm](https://img.shields.io/npm/v/@litz-sim/litz.svg)](https://www.npmjs.com/package/@litz-sim/litz)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](#license)
 [![Try online](https://img.shields.io/badge/Editor-editor.litzsim.top-10b981.svg)](https://editor.litzsim.top)
+
+> **This is a fork of [Litz-Sim/litz](https://github.com/Litz-Sim/litz).** We use
+> it as a second, independent emulator to check compilers and firmware for
+> small microcontrollers. See [what differs](#what-this-fork-changes) and
+> [how to vendor it](#vendoring). The crates.io, docs.rs, npm and editor links
+> on this page lead to upstream's releases, without our changes.
 
 **Litz runs real firmware against a deterministic virtual circuit.**
 
@@ -19,6 +25,91 @@ For analog work, Litz has two backends over the same circuit:
 [Open the browser editor](https://editor.litzsim.top) or start with the example below.
 
 [![Litz Breadboard Editor](docs/_assets/editor-demo.gif)](https://editor.litzsim.top)
+
+## What this fork changes
+
+The fork starts from upstream `74233fe`, after 0.17.0. Everything else on this
+page is upstream's work.
+
+| Area | Upstream | This fork |
+|---|---|---|
+| Serial output in JavaScript | `serial.take()` returns text, so bytes that are not UTF-8 are lost | adds `serial.takeBytes()` and `serial.takeBoardBytes()` |
+| AVR timers, clock select 6 and 7 | the timer stops | counts the falling or rising edges of `Tn`, also when the firmware drives that pin |
+| AVR timers, `FOCnx` strobes | ignored, and read back | change the compare output in the non-PWM modes and read as zero (not on the ATmega32U4's Timer4) |
+| ATtiny85 Timer1 and ATmega32U4 Timer4, clock select 15 | the timer stops | divides by 16384 |
+| AVR analog comparator | compares logic levels | compares voltages, and can use the ADC multiplexer (`ACME`) |
+| Comparator with the 1.1 V reference (`ACBG`) | takes the place of the negative input, as a low level | takes the place of the positive input |
+| Comparator interrupt (`ACIS`) and capture (`ACIC`) | interrupts on both edges; no capture | the selected edge; can trigger Timer1's input capture |
+| AVR temperature channel | reads an injected voltage or zero | reads the die temperature, 25 °C unless `Machine::set_temperature` changes it |
+
+`crates/litz-avr/tests/analog_and_clocks.rs` and `js/test/session.test.js` have
+the tests. [`crates/litz-avr/src/lib.rs`](crates/litz-avr/src/lib.rs) lists what
+the AVR model still simplifies.
+
+### Branches
+
+| Branch | Contents |
+|---|---|
+| `main` | upstream plus our changes; the default |
+| `upstream-main` | upstream's `main` as it was when we forked, without our changes |
+
+To take a newer upstream version, fetch it and merge it:
+
+```sh
+git remote add upstream https://github.com/Litz-Sim/litz
+git fetch upstream
+git merge upstream/main
+```
+
+Do not push a `v*` tag here: it starts upstream's publishing workflow.
+
+## Vendoring
+
+### Using this fork in another project
+
+Our changes are not on npm or crates.io, so pin a commit of this repository.
+
+**JavaScript.** Build the package, and commit the archive to the other project:
+
+```sh
+git clone https://github.com/CrispStrobe/litz && cd litz
+git rev-parse HEAD                      # record this commit
+rustup target add wasm32-unknown-unknown
+cd js
+node scripts/build.mjs                  # builds litz_wasm.wasm
+npm pack                                # writes litz-sim-litz-VERSION.tgz
+sha256sum litz-sim-litz-*.tgz           # record this too
+```
+
+```sh
+npm install ./vendor/litz-sim-litz-VERSION.tgz
+```
+
+The package keeps upstream's name and version number, so
+`npm install @litz-sim/litz` would silently replace it with upstream's. Keep the
+commit and the checksum beside the archive.
+
+**Rust.** Depend on a commit:
+
+```toml
+[dependencies]
+litz-avr = { git = "https://github.com/CrispStrobe/litz", rev = "COMMIT" }
+```
+
+Keep [`LICENSE`](LICENSE) with a vendored copy, and say that it is modified.
+
+### Code vendored in this repository
+
+`vendor/` comes from upstream Litz, and this fork does not change it. The crates
+are path dependencies, not workspace members.
+
+| Directory | Origin | License |
+|---|---|---|
+| `emu-core`, `esp-periph`, `esp-soc`, `esp32`, `esp32c3`, `esp32c6`, `esp32p4`, `esp32s3`, `esp32s31`, `riscv-rv32`, `xtensa-lx7` | Litz's renamed fork of esp32sim | MIT, and see `esp-periph/LICENSE-ADC` |
+| `rustls-pki-types` | [rustls/pki-types](https://github.com/rustls/pki-types) 1.16.0, patched for WebAssembly | MIT or Apache-2.0 |
+
+A `PATCH.md` in a directory describes its local changes. The AVR, 8051 and RP2040
+models do not use `vendor/`.
 
 ## Quick start
 
@@ -322,4 +413,4 @@ Run the examples with `litz test examples/NAME` after installing the CLI. The fu
 
 ## License
 
-Litz is licensed under Apache-2.0. The ESP32 simulator fork under `vendor/` retains its upstream MIT license. See [`LICENSE`](LICENSE) for the full license text.
+Litz is licensed under Apache-2.0. This fork's changes have the same license. The ESP32 simulator fork under `vendor/` retains its upstream MIT license. See [`LICENSE`](LICENSE) for the full license text.

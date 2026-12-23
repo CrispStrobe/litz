@@ -6,6 +6,19 @@ Every crate in the workspace and the npm package carry the same version. Release
 
 ## [Unreleased]
 
+Changes of the CrispStrobe fork.
+
+### Added
+
+- The JavaScript session has `serial.takeBytes()` and `serial.takeBoardBytes()`, which return the console as the bytes that were sent. `take()` decodes UTF-8 and loses the others.
+- `litz-avr` counts the edges of the `Tn` pins with clock selects 6 and 7, applies the `FOCnx` strobes of the 8-bit and 16-bit timers, and lets the comparator use the ADC multiplexer and trigger Timer1's input capture.
+- `Machine::set_pin_voltage` gives a pin a voltage for the comparator, and `Machine::set_temperature` sets what the ADC's temperature channel reads.
+
+### Fixed
+
+- The AVR analog comparator compares voltages, not logic levels. `ACBG` replaces the positive input, not the negative one, and `ACIS` selects the interrupt edge.
+- Clock select 15 of the ATtiny85's Timer1 and the ATmega32U4's Timer4 divides by 16384 instead of stopping the timer.
+
 ## [0.16.0] - 2026-12-07
 
 ### Changed
