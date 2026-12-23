@@ -29,9 +29,9 @@
 //!
 //! The reference is `AVcc` (5 V by default, settable with
 //! [`Adc::set_reference`]) or the part's internal 1.1 V source for the
-//! reference code its table names. Differential modes, gain stages and the
-//! temperature channel are not modelled: those codes read the injected
-//! single-ended channel of the same number, or zero.
+//! reference code its table names. The temperature channel reads the
+//! die temperature set with [`Adc::set_temperature`], 25 degrees Celsius by
+//! default, at the datasheets' typical 1 mV per degree and 314 mV at 25.
 
 use crate::device::{ATMEGA328P, AdcConfig, DifferentialKind};
 
@@ -56,6 +56,8 @@ pub struct Adc {
     inputs: [u32; 16],
     /// `AVcc`/`AREF` reference, in microvolts.
     reference: u32,
+    /// Die temperature, in degrees Celsius.
+    temperature: i16,
     remaining: u32,
     converting: bool,
     adif: bool,
@@ -79,6 +81,7 @@ impl Adc {
             adch: 0,
             inputs: [0; 16],
             reference: 5_000_000,
+            temperature: 25,
             remaining: 0,
             converting: false,
             adif: false,
@@ -110,6 +113,32 @@ impl Adc {
 
     pub fn reference_microvolts(&self) -> u32 {
         self.reference
+    }
+
+    /// Set the die temperature the sensor channel reports, in degrees Celsius.
+    pub fn set_temperature(&mut self, celsius: i16) {
+        self.temperature = celsius;
+    }
+
+    pub fn temperature(&self) -> i16 {
+        self.temperature
+    }
+
+    /// Whether `ADEN` is set. The analog comparator can use the multiplexer
+    /// only while it is clear.
+    pub(crate) fn enabled(&self) -> bool {
+        self.adcsra & 0x80 != 0
+    }
+
+    /// The voltage on the single-ended channel that the three `MUX` bits and
+    /// `MUX5` select for the analog comparator, in microvolts.
+    pub(crate) fn comparator_input(&self) -> u32 {
+        let bank = if self.config.high_bank && self.channel_code() & 0x20 != 0 {
+            8
+        } else {
+            0
+        };
+        self.input((self.admux & 0x07) | bank)
     }
 
     pub fn converting(&self) -> bool {
@@ -214,7 +243,9 @@ impl Adc {
             let scaled = difference * i64::from(gain) * 512 / i64::from(reference.max(1));
             return (scaled.clamp(-512, 511) & 0x3ff) as u16;
         }
-        let microvolts = if self.config.bandgap_mux == Some(code as u8) {
+        let microvolts = if self.config.temperature_mux == Some(code as u8) {
+            (314_000 + (i32::from(self.temperature) - 25) * 1_000).max(0) as u32
+        } else if self.config.bandgap_mux == Some(code as u8) {
             1_100_000
         } else if self.config.ground_mux == Some(code as u8) {
             0

@@ -205,11 +205,12 @@
 //! * **Clock sources.** Each part runs at the clock in its table (16 MHz for
 //!   the three ATmegas, 8 MHz for the ATtiny85), divided by `CLKPR`; external
 //!   crystals, the calibration register and the 32U4's PLL are not modelled.
-//! * **Analog detail.** The temperature channel and the gain stage's offset
-//!   error are not modelled; the analog comparator compares its two pins as
-//!   logic levels, not voltages.
-//! * **Timer detail.** External clock inputs stop a timer; Timer2's
-//!   asynchronous mode is synchronous; force-output strobes are ignored.
+//! * **Analog detail.** The gain stage's offset error, the comparator's offset
+//!   and hysteresis and the bandgap's start-up time are not modelled. The
+//!   ATmega32U4's comparator, which has no `AIN1` pin, is not modelled.
+//! * **Timer detail.** An external clock counts every edge the pins show, with
+//!   no synchroniser delay; Timer2's asynchronous mode is synchronous; the
+//!   ATmega32U4's Timer4 ignores its force-output strobes.
 //! * **Serial framing details.** Parity and framing errors are not reported,
 //!   and the USI still shifts on `USITC` strobes only.
 //! * **USB detail.** Full-speed only, one bank per endpoint, no isochronous

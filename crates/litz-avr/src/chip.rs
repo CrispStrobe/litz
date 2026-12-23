@@ -319,11 +319,12 @@ impl AvrChip {
         let Some(board) = &self.board else { return };
         let analog = board.borrow().analog_inputs_on(self.board_index);
         for (gpio, volts) in analog {
+            let microvolts =
+                (f64::from(volts) * 1_000_000.0).clamp(0.0, f64::from(u32::MAX)) as u32;
+            self.machine.set_pin_voltage(gpio, Some(microvolts));
             let Some(channel) = self.device.analog_channel(gpio) else {
                 continue;
             };
-            let microvolts =
-                (f64::from(volts) * 1_000_000.0).clamp(0.0, f64::from(u32::MAX)) as u32;
             self.machine.set_analog_input(channel, microvolts);
         }
     }

@@ -199,6 +199,8 @@ pub struct TimerSpec {
     pub complementary: [Option<ComparePin>; 3],
     /// The input-capture pin, when the timer has a capture unit.
     pub capture_pin: Option<ComparePin>,
+    /// The external clock input `Tn`, when the package has one.
+    pub clock_pin: Option<ComparePin>,
 }
 
 /// One USART's registers and vectors.
@@ -241,6 +243,8 @@ pub struct AdcConfig {
     pub bandgap_mux: Option<u8>,
     /// The MUX code that reads ground.
     pub ground_mux: Option<u8>,
+    /// The MUX code, `MUX5` included, that reads the temperature sensor.
+    pub temperature_mux: Option<u8>,
     /// Channels the host can inject a voltage into.
     pub channels: u8,
     /// Whether the MUX codes include differential pairs and a gain stage, and
@@ -895,6 +899,7 @@ pub static ATMEGA328P: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: Some(ComparePin { port: 2, bit: 4 }),
             outputs: [
                 Some(ComparePin { port: 2, bit: 6 }),
                 Some(ComparePin { port: 2, bit: 5 }),
@@ -933,6 +938,7 @@ pub static ATMEGA328P: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 0, bit: 0 }),
+            clock_pin: Some(ComparePin { port: 2, bit: 5 }),
             outputs: [
                 Some(ComparePin { port: 0, bit: 1 }),
                 Some(ComparePin { port: 0, bit: 2 }),
@@ -970,6 +976,7 @@ pub static ATMEGA328P: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: None,
             outputs: [
                 Some(ComparePin { port: 0, bit: 3 }),
                 Some(ComparePin { port: 2, bit: 3 }),
@@ -1010,6 +1017,7 @@ pub static ATMEGA328P: Device = Device {
         internal_ref_microvolts: 1_100_000,
         bandgap_mux: Some(14),
         ground_mux: Some(15),
+        temperature_mux: Some(8),
         channels: 16,
         // The ATmega328P's MUX is single-ended only.
         differential: DifferentialKind::None,
@@ -1364,6 +1372,7 @@ pub static ATMEGA2560: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: Some(ComparePin { port: 3, bit: 7 }),
             outputs: [
                 Some(ComparePin { port: 1, bit: 7 }),
                 Some(ComparePin { port: 6, bit: 5 }),
@@ -1402,6 +1411,7 @@ pub static ATMEGA2560: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 3, bit: 4 }),
+            clock_pin: Some(ComparePin { port: 3, bit: 6 }),
             outputs: [
                 Some(ComparePin { port: 1, bit: 5 }),
                 Some(ComparePin { port: 1, bit: 6 }),
@@ -1439,6 +1449,7 @@ pub static ATMEGA2560: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: None,
             outputs: [
                 Some(ComparePin { port: 1, bit: 4 }),
                 Some(ComparePin { port: 7, bit: 6 }),
@@ -1477,6 +1488,7 @@ pub static ATMEGA2560: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 4, bit: 7 }),
+            clock_pin: Some(ComparePin { port: 4, bit: 6 }),
             outputs: [
                 Some(ComparePin { port: 4, bit: 3 }),
                 Some(ComparePin { port: 4, bit: 4 }),
@@ -1515,6 +1527,7 @@ pub static ATMEGA2560: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 10, bit: 0 }),
+            clock_pin: Some(ComparePin { port: 7, bit: 7 }),
             outputs: [
                 Some(ComparePin { port: 7, bit: 3 }),
                 Some(ComparePin { port: 7, bit: 4 }),
@@ -1553,6 +1566,7 @@ pub static ATMEGA2560: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 10, bit: 1 }),
+            clock_pin: Some(ComparePin { port: 10, bit: 2 }),
             outputs: [
                 Some(ComparePin { port: 10, bit: 3 }),
                 Some(ComparePin { port: 10, bit: 4 }),
@@ -1623,6 +1637,7 @@ pub static ATMEGA2560: Device = Device {
         internal_ref_microvolts: 1_100_000,
         bandgap_mux: Some(0x1e),
         ground_mux: Some(0x1f),
+        temperature_mux: None,
         channels: 16,
         differential: DifferentialKind::Mega,
     },
@@ -1866,6 +1881,7 @@ pub static ATTINY85: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: Some(ComparePin { port: 0, bit: 2 }),
             outputs: [
                 Some(ComparePin { port: 0, bit: 0 }),
                 Some(ComparePin { port: 0, bit: 1 }),
@@ -1903,6 +1919,7 @@ pub static ATTINY85: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: None,
             outputs: [
                 Some(ComparePin { port: 0, bit: 1 }),
                 Some(ComparePin { port: 0, bit: 4 }),
@@ -1928,6 +1945,7 @@ pub static ATTINY85: Device = Device {
         internal_ref_microvolts: 1_100_000,
         bandgap_mux: Some(0x0c),
         ground_mux: Some(0x0d),
+        temperature_mux: Some(0x0f),
         channels: 4,
         differential: DifferentialKind::Tiny,
     },
@@ -2180,6 +2198,7 @@ pub static ATMEGA32U4: Device = Device {
                 ..EMPTY_MASKS
             },
             capture_pin: None,
+            clock_pin: Some(ComparePin { port: 2, bit: 7 }),
             outputs: [
                 Some(ComparePin { port: 0, bit: 7 }),
                 Some(ComparePin { port: 2, bit: 0 }),
@@ -2218,6 +2237,7 @@ pub static ATMEGA32U4: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 2, bit: 4 }),
+            clock_pin: Some(ComparePin { port: 2, bit: 6 }),
             outputs: [
                 Some(ComparePin { port: 0, bit: 5 }),
                 Some(ComparePin { port: 0, bit: 6 }),
@@ -2256,6 +2276,7 @@ pub static ATMEGA32U4: Device = Device {
                 capture: 0x20,
             },
             capture_pin: Some(ComparePin { port: 1, bit: 7 }),
+            clock_pin: None,
             outputs: [Some(ComparePin { port: 1, bit: 6 }), None, None],
             complementary: NO_COMPLEMENTARY,
         },
@@ -2291,6 +2312,7 @@ pub static ATMEGA32U4: Device = Device {
                 capture: 0,
             },
             capture_pin: None,
+            clock_pin: None,
             // OC4A = PC7, OC4B = PB6, OC4D = PD7.
             outputs: [
                 Some(ComparePin { port: 1, bit: 7 }),
@@ -2337,6 +2359,7 @@ pub static ATMEGA32U4: Device = Device {
         internal_ref_microvolts: 2_560_000,
         bandgap_mux: Some(0x1e),
         ground_mux: Some(0x1f),
+        temperature_mux: Some(0x27),
         channels: 12,
         differential: DifferentialKind::Mega,
     },

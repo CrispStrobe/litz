@@ -9,15 +9,16 @@
 //! Supported waveform modes are normal, CTC, fast PWM and phase-correct PWM.
 //! A timer counts prescaled CPU cycles, raises its overflow and compare flags,
 //! and drives its compare-output pins when the `COMnx` bits connect them, so a
-//! firmware `analogWrite` produces a real duty cycle.
+//! firmware `analogWrite` produces a real duty cycle. `CS = 6/7` count the
+//! falling or rising edges of the timer's `Tn` pin instead, which may also be
+//! an output the firmware toggles. The `FOCnx` strobes act on the compare
+//! output in the non-PWM modes, without a flag, and read as zero.
 //!
 //! Deliberately simplified:
 //!
-//! * External clock inputs (`CS = 6/7`, or `CS = 15` on the four-bit table)
-//!   stop the timer, because the simulator has no external clock source.
 //! * Timer2's asynchronous mode is treated as synchronous, and the ATmega32U4
 //!   Timer4 dead-time generator and complementary outputs are not modelled.
-//! * The force-output strobes in the `TCCRnC` registers are ignored.
+//! * The force-output strobes of the ATmega32U4's Timer4 are ignored.
 //! * On the ATmega32U4's 10-bit Timer4 the `TC4H` high-byte latch is modelled
 //!   only for the counter and compare registers; its access ordering follows
 //!   the datasheet.
@@ -26,8 +27,8 @@ use crate::device::{NONE, Prescaler, TimerKind, TimerSpec};
 
 /// Prescaler divisor selected by `TCCR0B`/`TCCR1B` `CS[2:0]`.
 ///
-/// Values 6 and 7 select an external clock input, which the simulator has no
-/// source for; they stop the timer.
+/// Values 6 and 7 select the external clock input, so they have no divisor:
+/// see [`Timer::external_edge`].
 pub(crate) fn prescale_divisor(cs: u8) -> u32 {
     match cs & 0x07 {
         1 => 1,
@@ -54,11 +55,10 @@ pub(crate) fn timer2_divisor(cs: u8) -> u32 {
     }
 }
 
-/// The four-bit prescaler table: `1 << (cs - 1)` up to `/16384`; 15 is an
-/// external input.
+/// The four-bit prescaler table: `1 << (cs - 1)`, so 15 is `/16384`.
 fn power2_divisor(cs: u8) -> u32 {
     match cs & 0x0f {
-        0 | 15 => 0,
+        0 => 0,
         other => 1u32 << (other - 1),
     }
 }
@@ -181,7 +181,27 @@ impl Timer {
     }
 
     pub(crate) fn running(&self) -> bool {
-        self.prescaler() != 0
+        self.prescaler() != 0 || self.external_edge().is_some()
+    }
+
+    /// The `Tn` edge that clocks the timer: `Some(true)` for rising,
+    /// `Some(false)` for falling, `None` when it counts CPU cycles or stands
+    /// still.
+    pub fn external_edge(&self) -> Option<bool> {
+        let spec = self.spec?;
+        if spec.clock_pin.is_none() || spec.prescaler != Prescaler::Standard {
+            return None;
+        }
+        match self.tccr_b & 0x07 {
+            6 => Some(false),
+            7 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Count one edge of the `Tn` pin.
+    pub(crate) fn clock_edge(&mut self) {
+        self.tick();
     }
 
     // -- waveform mode ------------------------------------------------------
@@ -324,12 +344,37 @@ impl Timer {
         if flag != 0 {
             self.tifr |= flag;
         }
+        self.act_on_output(channel);
+    }
+
+    /// What a compare match does to the output latch in the non-PWM modes.
+    fn act_on_output(&mut self, channel: usize) {
         if channel < 3 {
             match self.com(channel) {
                 1 => self.outputs[channel] = !self.outputs[channel],
                 2 => self.outputs[channel] = false,
                 3 => self.outputs[channel] = true,
                 _ => {}
+            }
+        }
+    }
+
+    /// Take the force-output strobes out of a value written to control
+    /// register `index` and apply them. The value keeps no strobe, so it reads
+    /// as zero. `COMnx` and `WGMn` count with the values of this same write.
+    fn force_outputs(&mut self, index: usize, value: u8) {
+        let strobes: &[u8] = match (self.kind(), index) {
+            (Some(TimerKind::Standard8), 1) => &[0x80, 0x40],
+            (Some(TimerKind::Long16), 2) => &[0x80, 0x40, 0x20],
+            _ => &[],
+        };
+        let all = strobes.iter().fold(0, |all, strobe| all | strobe);
+        self.set_control(index, value & !all);
+        if matches!(self.mode(), Mode::Normal | Mode::Ctc) {
+            for (channel, strobe) in strobes.iter().enumerate() {
+                if value & strobe != 0 {
+                    self.act_on_output(channel);
+                }
             }
         }
     }
@@ -670,12 +715,23 @@ impl Timer {
         let regs = &spec.regs;
         for (index, control) in regs.control.iter().enumerate() {
             if *control == addr {
-                self.set_control(index, value);
+                self.force_outputs(index, value);
                 return true;
             }
         }
         if regs.gtccr == addr {
-            self.gtccr = value;
+            if spec.kind == TimerKind::Tiny8 {
+                // FOC1A and FOC1B; PWM1A and PWM1B make them inactive.
+                self.gtccr = value & !0x0c;
+                if value & 0x04 != 0 && self.tccr_a & 0x40 == 0 {
+                    self.act_on_output(0);
+                }
+                if value & 0x08 != 0 && value & 0x40 == 0 {
+                    self.act_on_output(1);
+                }
+            } else {
+                self.gtccr = value;
+            }
             return true;
         }
         if regs.count == addr {

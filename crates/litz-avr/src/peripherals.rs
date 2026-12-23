@@ -562,6 +562,12 @@ pub struct Peripherals {
     last_pins: [u8; MAX_PORTS],
     last_capture: [bool; 6],
     last_aco: bool,
+    /// Voltage a host put on a pin, in microvolts. Without one the pin has the
+    /// voltage of its logic level.
+    pin_voltage: [[Option<u32>; 8]; MAX_PORTS],
+    /// Whether the last cycles passed in a sleep mode that stops the I/O clock,
+    /// which the `Tn` inputs are sampled with.
+    io_clock_stopped: bool,
     /// Backing store for I/O registers that are modelled as plain storage.
     io: Vec<u8>,
 }
@@ -630,6 +636,8 @@ impl Peripherals {
             last_pins: [0; MAX_PORTS],
             last_capture: [false; 6],
             last_aco: false,
+            pin_voltage: [[None; 8]; MAX_PORTS],
+            io_clock_stopped: false,
             io: vec![0; 0x1e0],
         }
     }
@@ -1252,6 +1260,7 @@ impl Peripherals {
     /// Advance every peripheral by the cycles one instruction (or one
     /// interrupt entry) retired.
     pub fn advance(&mut self, cycles: u8) {
+        self.io_clock_stopped = false;
         let core = u64::from(cycles);
         let oscillator = core * u64::from(self.clock_divisor());
         for counter in 0..6 {
@@ -1294,6 +1303,7 @@ impl Peripherals {
         let oscillator = core * u64::from(self.clock_divisor());
         let mode = self.sleep_mode();
         let all = matches!(mode, 0 | 6 | 7);
+        self.io_clock_stopped = !all;
         if all {
             for counter in 0..6 {
                 if !self.gated(PowerGate::Timer(counter as u8)) {
@@ -1450,8 +1460,11 @@ impl Peripherals {
             let Some(pin) = spec.capture_pin else {
                 continue;
             };
-            let level = now[pin.port] & (1 << pin.bit) != 0;
             let index = usize::from(spec.index).min(5);
+            if index == 1 && self.acsr & 0x04 != 0 {
+                continue; // ACIC: the comparator has the capture unit.
+            }
+            let level = now[pin.port] & (1 << pin.bit) != 0;
             let rising = self.timer(index).tccr_b & 0x40 != 0;
             if level != self.last_capture[index] && ((rising && level) || (!rising && !level)) {
                 self.timer_mut(index).capture();
@@ -1459,7 +1472,38 @@ impl Peripherals {
             self.last_capture[index] = level;
         }
 
+        for spec in device.timers {
+            let Some(pin) = spec.clock_pin else {
+                continue;
+            };
+            let level = now[pin.port] & (1 << pin.bit) != 0;
+            let before = old[pin.port] & (1 << pin.bit) != 0;
+            let index = usize::from(spec.index);
+            if level != before
+                && self.timer(index).external_edge() == Some(level)
+                && !self.io_clock_stopped
+                && !self.gated(PowerGate::Timer(spec.index))
+            {
+                self.timer_mut(index).clock_edge();
+            }
+        }
+
         self.last_pins = now;
+    }
+
+    /// The voltage on a pin: its logic level when the chip drives it or no
+    /// voltage was given, else the given voltage.
+    fn voltage(&self, pin: crate::device::ComparePin) -> u32 {
+        if self.gpio.ddr(pin.port) & (1 << pin.bit) == 0
+            && let Some(microvolts) = self.pin_voltage[pin.port][usize::from(pin.bit)]
+        {
+            return microvolts;
+        }
+        if self.gpio.pin(pin.port) & (1 << pin.bit) != 0 {
+            self.adc.reference_microvolts()
+        } else {
+            0
+        }
     }
 
     fn update_comparator(&mut self) {
@@ -1468,19 +1512,40 @@ impl Peripherals {
         let comparator = self.device.comparator;
         let output = match comparator {
             Some((positive, negative)) if !disabled => {
-                let pins = self.gpio.pin(positive.port);
-                let positive_high = pins & (1 << positive.bit) != 0;
-                let negative_high = if bandgap {
-                    false
+                let positive = if bandgap {
+                    1_100_000
                 } else {
-                    self.gpio.pin(negative.port) & (1 << negative.bit) != 0
+                    self.voltage(positive)
                 };
-                positive_high && !negative_high
+                // ACME gives the negative input to the ADC's multiplexer while
+                // the ADC is off.
+                let negative = if self.adc.adcsrb & 0x40 != 0 && !self.adc.enabled() {
+                    self.adc.comparator_input()
+                } else {
+                    self.voltage(negative)
+                };
+                positive > negative
             }
             _ => false,
         };
         if !disabled && output != self.last_aco {
-            self.acsr |= 0x10; // ACI
+            let interrupt = match self.acsr & 0x03 {
+                2 => !output,
+                3 => output,
+                _ => true,
+            };
+            if interrupt {
+                self.acsr |= 0x10; // ACI
+            }
+            let capture = self.acsr & 0x04 != 0
+                && self
+                    .timer(1)
+                    .spec()
+                    .is_some_and(|spec| spec.capture_pin.is_some());
+            // ICES1 selects the edge.
+            if capture && (self.timer(1).tccr_b & 0x40 != 0) == output {
+                self.timer_mut(1).capture();
+            }
         }
         self.acsr = (self.acsr & !0x20) | if output { 0x20 } else { 0 };
         self.last_aco = output;
@@ -1809,6 +1874,26 @@ impl Peripherals {
     /// Set the voltage on an ADC channel, in microvolts.
     pub fn set_analog_input(&mut self, channel: u8, microvolts: u32) {
         self.adc.set_input(channel, microvolts);
+        self.update_comparator();
+    }
+
+    /// Set the voltage on a host-facing pin, in microvolts, for the analog
+    /// comparator. `None` returns the pin to the voltage of its logic level.
+    pub fn set_pin_voltage(&mut self, pin: u8, microvolts: Option<u32>) {
+        if let Some((port, bit)) = self.device.port_of_pin(pin)
+            && port < MAX_PORTS
+        {
+            self.pin_voltage[port][usize::from(bit)] = microvolts;
+            self.update_comparator();
+        }
+    }
+
+    pub(crate) fn pin_voltages(&self) -> [[Option<u32>; 8]; MAX_PORTS] {
+        self.pin_voltage
+    }
+
+    pub(crate) fn restore_pin_voltages(&mut self, voltages: [[Option<u32>; 8]; MAX_PORTS]) {
+        self.pin_voltage = voltages;
     }
 
     /// The watchdog instruction `WDR` clears the watchdog counter.

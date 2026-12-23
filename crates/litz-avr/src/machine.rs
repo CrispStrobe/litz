@@ -162,7 +162,11 @@ impl Machine {
         let analog: [u32; 16] =
             core::array::from_fn(|channel| self.data.periph.adc.input(channel as u8));
         let reference = self.data.periph.adc.reference_microvolts();
+        let temperature = self.data.periph.adc.temperature();
+        let voltages = self.data.periph.pin_voltages();
         self.data = Data::new(self.device());
+        self.data.periph.restore_pin_voltages(voltages);
+        self.data.periph.adc.set_temperature(temperature);
         self.data.periph.spi.set_cs_pin(spi_cs);
         self.data
             .periph
@@ -422,6 +426,19 @@ impl Machine {
     /// ATmega328P; on the other parts the channel is the datasheet's `ADCn`.
     pub fn set_analog_input(&mut self, channel: u8, microvolts: u32) {
         self.data.periph.set_analog_input(channel, microvolts);
+    }
+
+    /// Set the voltage on a pin that is not an ADC input, in microvolts. The
+    /// analog comparator's `AIN0` and `AIN1` use it; `None` returns the pin to
+    /// the voltage of its logic level.
+    pub fn set_pin_voltage(&mut self, pin: u8, microvolts: Option<u32>) {
+        self.data.periph.set_pin_voltage(pin, microvolts);
+    }
+
+    /// Set the die temperature the ADC's sensor channel reports, in degrees
+    /// Celsius. The default is 25.
+    pub fn set_temperature(&mut self, celsius: i16) {
+        self.data.periph.adc.set_temperature(celsius);
     }
 
     /// Set the external/AVcc ADC reference, in microvolts. The default is 5 V.
